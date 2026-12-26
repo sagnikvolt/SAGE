@@ -3,29 +3,14 @@
 The MSI installs for the current user only, so it needs no administrator, and the program can save its settings
 beside itself. It holds the `share` build. Raise `version` in Cargo.toml for each release; UPGRADE must never change.
 """
-import msilib, os, re, subprocess, sys, warnings
+import msilib, os
 from msilib import schema, add_data
+from program import FULL, HERE, NAME, ROOT, build, version
 
 UPGRADE = "{B5B0B3C4-6B0E-4C52-9B7E-6C1B8F2E7A41}"
 COMPONENT = "{0E6E3B0D-3C55-4D0B-8E0C-8B0C7C1D5F92}"
-NAME = "SAGE"
-FULL = "Sagnik Advanced Graphics Engine"
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-version = re.search(r'^version = "([\d.]+)"', open(os.path.join(ROOT, "Cargo.toml")).read(), re.M)[1]
 
-# The C runtime goes into the program, and the folder names of this PC stay out of it
-cargo = os.environ.get("CARGO_HOME") or os.path.expanduser(r"~\.cargo")
-flags = ["-Ctarget-feature=+crt-static", f"--remap-path-prefix={cargo}=cargo", f"--remap-path-prefix={ROOT}=src"]
-target = os.path.join(ROOT, "target", "share")
-subprocess.run(["cargo", "build", "--release", "--features", "share", "--target-dir", target], cwd=ROOT, check=True,
-               env={**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)})
-exe = os.path.join(target, "release", "sage.exe")
-data = open(exe, "rb").read()
-for text in (b"\\Users\\", "\\Users\\".encode("utf-16le"), b"VCRUNTIME140"):
-    if text.lower() in data.lower():
-        sys.exit(f"The program still contains {text!r}")
-
+exe = build()
 out = os.path.join(HERE, f"SAGE-{version}.msi")
 if os.path.exists(out):
     os.remove(out)
@@ -48,7 +33,7 @@ add_data(db, "Feature", [("App", None, NAME, None, 1, 1, "INSTALLDIR", 0)])
 add_data(db, "Component", [("App", COMPONENT, "INSTALLDIR", 4 | 256, None, "Path")])  # known by its registry value
 add_data(db, "FeatureComponents", [("App", "App")])
 add_data(db, "Registry", [("Path", 1, r"Software\SAGE", "Path", "[#App.exe]", "App")])
-add_data(db, "File", [("App.exe", "App", "sage.exe", len(data), None, None, 512, 1)])
+add_data(db, "File", [("App.exe", "App", "sage.exe", os.path.getsize(exe), None, None, 512, 1)])
 add_data(db, "Shortcut", [
     ("Start", "ProgramMenuFolder", "SAGE", "App", "[#App.exe]", None, f"{FULL}: animated wallpapers",
      None, None, None, None, "INSTALLDIR"),

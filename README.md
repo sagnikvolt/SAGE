@@ -45,7 +45,7 @@ This makes `target\release\sage.exe`. For the installer, with Python 3.10 to 3.1
 
     py -3.10 installer/build.py
 
-This makes `installer/SAGE-<version>.msi`. Raise `version` in `Cargo.toml` for each release.
+This makes `installer/SAGE-<version>.msi`. `python installer/store.py` makes the Microsoft Store package. Raise `version` in `Cargo.toml` for each release.
 
 `cargo test --release` needs a Direct3D 11 PC.
 
@@ -57,6 +57,7 @@ This makes `installer/SAGE-<version>.msi`. Raise `version` in `Cargo.toml` for e
 - `src/clock.rs`: the clock styles, drawn once a minute
 - `src/name.rs`: the letters for the hidden name
 - `src/shell.rs`: desktop, tray icon and start-up entry
+- `src/store.rs`: what differs in the Microsoft Store version
 - `src/scenes.hlsl`: the scenes, in the GPU's shader language
 
 A few private scenes are not part of this code; `build.rs` leaves them out when their files are missing (`cfg(extras)`).
@@ -73,4 +74,4 @@ Scenes, clocks, fixes and ideas are welcome: see [CONTRIBUTING.md](CONTRIBUTING.
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). SAGE collects no data: see the [privacy policy](PRIVACY.md).

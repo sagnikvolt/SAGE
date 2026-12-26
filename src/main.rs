@@ -6,6 +6,7 @@ mod gallery;
 mod gfx;
 mod name;
 mod shell;
+mod store;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::{fs, path::PathBuf, time::Instant};
@@ -85,9 +86,18 @@ pub struct Settings {
     pub date: bool,
 }
 
+/// `sage.ini` or `sage.log`: beside the program, or in the package's data folder.
+fn data_file(extension: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default().with_extension(extension);
+    match store::folder() {
+        Some(folder) => folder.join(exe.file_name().unwrap_or_default()),
+        None => exe,
+    }
+}
+
 impl Settings {
     fn path() -> PathBuf {
-        std::env::current_exe().unwrap_or_default().with_extension("ini")
+        data_file("ini")
     }
     fn load() -> Self {
         let mut s = Settings {
@@ -203,10 +213,9 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 }
 
-/// Keeps the latest problem in a file next to the program.
+/// Keeps the latest problem in a file.
 pub fn log(text: &str) {
-    let path = std::env::current_exe().unwrap_or_default().with_extension("log");
-    let _ = fs::write(path, format!("{text}\n"));
+    let _ = fs::write(data_file("log"), format!("{text}\n"));
 }
 
 /// Logs an error without repeating it on every retry.
@@ -244,7 +253,7 @@ fn run() -> Result<()> {
         )?;
         SetWindowLongPtrW(control, GWLP_USERDATA, &*settings as *const Settings as isize);
         shell::add_tray(control);
-        if shell::autostart() {
+        if store::folder().is_none() && shell::autostart() {
             shell::set_autostart(true); // follows the program if it was moved or updated
         }
         let _ = RegisterPowerSettingNotification(control, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
@@ -364,14 +373,14 @@ fn main() {
             shell::close_running();
             shell::forget_autostart();
             for file in ["ini", "log"] {
-                let _ = fs::remove_file(std::env::current_exe().unwrap_or_default().with_extension(file));
+                let _ = fs::remove_file(data_file(file));
             }
             return;
         }
         _ => {}
     }
     // Opened normally this is the gallery; the gallery starts the wallpaper as a second process.
-    let background = std::env::args().any(|a| a == "--background");
+    let background = std::env::args().any(|a| a == "--background") || store::started_at_sign_in();
     if let Err(e) = if background { run() } else { gallery::run() } {
         let text: Vec<u16> = format!("{e}\0").encode_utf16().collect();
         unsafe { MessageBoxW(None, PCWSTR(text.as_ptr()), w!("SAGE"), MB_ICONERROR) };

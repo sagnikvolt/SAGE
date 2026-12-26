@@ -1,5 +1,5 @@
 //! Everything that touches Explorer: the desktop window, the tray icon and its menu.
-use crate::{clock, Settings, FPS, QUALITY, SCENES};
+use crate::{clock, store, Settings, FPS, QUALITY, SCENES};
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -302,10 +302,16 @@ pub fn launch(background: bool) {
 }
 
 pub fn autostart() -> bool {
+    if store::folder().is_some() {
+        return store::autostart();
+    }
     unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, None).is_ok() }
 }
 
 pub fn set_autostart(on: bool) {
+    if store::folder().is_some() {
+        return store::set_autostart(on);
+    }
     unsafe {
         if on {
             let Ok(exe) = std::env::current_exe() else { return };
