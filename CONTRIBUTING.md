@@ -16,3 +16,7 @@ For a bug or an idea, open an issue. For a bug, add your Windows version, your g
 - Only your own work: no characters, logos or art that belong to someone else.
 - Drawn by the shader, without video or large pictures, so that the program stays small.
 - Easy on the graphics card: it runs all day behind other windows.
+
+## Licence
+
+SAGE has the [MIT licence](LICENSE). What you contribute gets the same one.

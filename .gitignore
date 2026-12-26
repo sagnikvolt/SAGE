@@ -3,6 +3,7 @@
 !/.gitignore
 !/README.md
 !/CONTRIBUTING.md
+!/LICENSE
 !/.github/
 /.github/*
 !/.github/CODEOWNERS

@@ -70,3 +70,7 @@ It appears in the gallery and the tray menu by itself.
 ## Contribute
 
 Scenes, clocks, fixes and ideas are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+[MIT](LICENSE)
