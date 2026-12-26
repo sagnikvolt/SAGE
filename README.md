@@ -66,3 +66,7 @@ A few private scenes are not part of this code; `build.rs` leaves them out when 
 Write a pixel shader in `src/scenes.hlsl`, then list its name in `build.rs` and in `SCENES` in `src/main.rs`.
 In `src/clock.rs`, give it clock colours and a place in `LOOKS`, and a style in `MATCH`.
 It appears in the gallery and the tray menu by itself.
+
+## Contribute
+
+Scenes, clocks, fixes and ideas are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
