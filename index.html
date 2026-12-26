@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SAGE: free moving wallpapers for Windows</title>
 <meta name="description" content="Make your desktop come alive. 19 moving wallpapers and 15 clocks for Windows 10 and 11. Free, no account, no ads.">
@@ -80,13 +81,14 @@ h1{font-size:min(8.9vw,27vh);white-space:nowrap;margin-left:-.04em} h1 br{displa
 @media(max-width:520px){.btn{width:100%}.get{align-items:stretch;flex-direction:column}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
-<script type="module">import start from "./app.js"; start({module_or_path:"app_bg.wasm"});</script>
+<link rel="modulepreload" href="app.js"><link rel="preload" href="app_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+<script type="module" src="start.js"></script>
 </head>
 <body>
 <div class="hero" id="top">
 <picture><source media="(orientation:portrait)" srcset="media/m_sakura.jpg"><img class="still" id="still" src="media/l_sakura.jpg" alt=""></picture>
 <video muted loop playsinline aria-hidden="true" tabindex="-1"></video><video muted loop playsinline aria-hidden="true" tabindex="-1"></video>
-<header class="wrap"><a class="logo" href="#top"><img src="icon.png" alt="" width="40" height="40">SAGE</a><div class="now" id="now"></div></header>
+<header class="wrap"><a class="logo" href="#top"><img src="logo.webp" alt="" width="40" height="40">SAGE</a><div class="now" id="now"></div></header>
 <div class="wrap pitch">
 <h1>Wallpapers <br>that move.</h1>
 <div class="offer"><p>Petals fall. Snow drifts. Your desktop comes alive, and it's free.</p><div><div class="get pc"><a class="btn" data-get="0.1.1" href="https://github.com/sagnikvolt/SAGE/releases/download/v0.1.1/SAGE-0.1.1.msi">Download for Windows</a><span class="small" role="status">Windows 10 and 11. Tiny: 0.6 MB.</span></div>
