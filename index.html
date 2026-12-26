@@ -12,32 +12,34 @@
 <meta property="og:description" content="Pick one, click, done. 17 moving wallpapers and 15 clocks for Windows 10 and 11.">
 <meta property="og:image" content="https://sage.sagniknath.in/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#2b2c55">
+<meta name="theme-color" content="#25264d">
 <link rel="icon" href="favicon.ico" sizes="48x48"><link rel="icon" type="image/png" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
 <link rel="preload" href="outfit.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face{font-family:Outfit;src:url(outfit.woff2) format("woff2");font-weight:400 800;font-display:swap}
 :root{--bg:#25264d;--hi:#ffc4d6;--ink:#3a1830}
 *{box-sizing:border-box;margin:0}
-html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+html{font-size:max(100%,.85vw);scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 body{font:400 1.125rem/1.55 Outfit,"Segoe UI",sans-serif;color:#fff;background:var(--bg);transition:background-color .9s}
 img{height:auto} a{color:inherit} button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 :focus-visible{outline:3px solid #fff;outline-offset:3px}
-.wrap{width:min(1120px,100% - 40px);margin-inline:auto}
+:root{--side:clamp(20px,4vw,88px)}
+.wrap{padding-inline:var(--side)}
 h1,h2{font-weight:750;letter-spacing:-.03em;line-height:1.02;text-wrap:balance}
-h2{font-size:clamp(2.1rem,5vw,3.5rem)}
+h2{font-size:clamp(2.3rem,5.4vw,6rem)}
 /* the page is a wallpaper */
 .hero{position:relative;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;overflow:hidden}
 .hero video,.hero .still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .hero video{opacity:0;transition:opacity .9s} .hero video.on{opacity:1}
 .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(10,8,25,.42),rgba(10,8,25,.18) 30%,rgba(10,8,25,.3) 62%,var(--bg) 99%);transition:background .9s}
 .hero>.wrap{position:relative;z-index:1}
-header{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+header{display:flex;align-items:center;justify-content:space-between;padding-block:22px}
 .logo{display:flex;align-items:center;gap:12px;font-weight:750;font-size:1.45rem;text-decoration:none} .logo img{width:40px;height:40px;border-radius:9px}
 .now{text-align:right;line-height:1.15;font-size:.95rem} .now b{display:block;font-size:1.7rem;font-weight:500;font-variant-numeric:tabular-nums}
-.pitch{margin-block:auto;padding:32px 0;text-shadow:0 2px 22px rgba(10,8,25,.55)}
-h1{font-size:clamp(3.1rem,10.5vw,7.4rem)}
-.pitch p{font-size:clamp(1.15rem,2.4vw,1.45rem);max-width:33ch;margin-top:20px}
+.pitch{margin-block:auto;padding-block:24px;text-shadow:0 2px 22px rgba(10,8,25,.55)}
+h1{font-size:clamp(3.1rem,14vw,7.4rem)}
+.pitch p{font-size:clamp(1.15rem,1.7vw,2rem);max-width:33ch}
+.offer{margin-top:20px}
 .get{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px;margin-top:30px}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:64px;padding:12px 34px;border-radius:20px;background:var(--hi);color:var(--ink);font-weight:700;font-size:1.3rem;text-decoration:none;text-shadow:none;transition:background-color .9s,transform .15s}
 .btn:hover{transform:translateY(-2px)} .btn:active{transform:none}
@@ -48,87 +50,59 @@ h1{font-size:clamp(3.1rem,10.5vw,7.4rem)}
 .mood{text-align:left;font-weight:600;font-size:1rem;line-height:1.25}
 .mood img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:14px;margin-bottom:8px;outline:3px solid transparent;outline-offset:3px;transition:outline-color .3s}
 .mood[aria-pressed=true] img{outline-color:var(--hi)} .mood:hover img{outline-color:rgba(255,255,255,.6)} .mood[aria-pressed=true]:hover img{outline-color:var(--hi)}
-section{padding:clamp(64px,10vw,120px) 0 0}
+section{padding-top:clamp(64px,8vw,140px)}
 .lead{max-width:52ch;margin-top:16px}
 .steps{list-style:none;padding:0;margin-top:40px;display:grid;grid-template-columns:repeat(3,1fr);gap:36px;counter-reset:s}
 .steps li{counter-increment:s;border-top:3px solid var(--hi);padding-top:18px;transition:border-color .9s} .steps b{display:block;font-size:1.5rem;line-height:1.2;margin-bottom:6px} .steps b::before{content:counter(s) ". "}
-.warn{margin-top:40px;background:rgba(255,255,255,.1);border-radius:20px;padding:24px 28px} .warn p{max-width:70ch} .warn p+p{margin-top:8px}
-.wall{display:grid;grid-template-columns:repeat(4,1fr);gap:26px 18px;margin-top:40px}
-.wall figure img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:14px} .wall figcaption{margin-top:8px;font-weight:500}
-.clocks{display:grid;grid-template-columns:repeat(6,1fr);gap:18px;margin-top:44px;align-items:center} .clocks img{width:100%;height:120px;object-fit:contain}
+.warn{margin-top:40px;background:rgba(255,255,255,.1);border-radius:20px;padding:24px 28px} .warn{display:grid;gap:8px clamp(24px,4vw,72px)}
+.wall{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:40px;padding-inline:8px}
+.wall figure{position:relative;overflow:hidden;border-radius:14px;aspect-ratio:16/9} .wall .big{grid-column:span 2;grid-row:span 2}
+.wall img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .6s} .wall figure:hover img{transform:scale(1.04)}
+.wall figcaption{position:absolute;inset:auto 0 0;padding:34px 16px 12px;font-weight:600;background:linear-gradient(transparent,rgba(8,6,20,.72))} .wall .big figcaption{font-size:1.5rem}
+.clocks{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(20px,4vw,64px);margin-top:44px;align-items:center} .clocks img{width:100%;height:clamp(84px,11vw,190px);object-fit:contain}
 details{border-top:1px solid rgba(255,255,255,.28);padding:20px 0} details:last-child{border-bottom:1px solid rgba(255,255,255,.28)}
-summary{cursor:pointer;font-weight:600;font-size:1.25rem} details p{max-width:65ch;margin-top:10px} .qs{margin-top:32px}
+summary{cursor:pointer;font-weight:600;font-size:clamp(1.2rem,1.6vw,1.7rem)} details p{max-width:60ch;margin-top:10px} .qs{margin-top:32px}
 .last{text-align:center;padding-bottom:clamp(64px,10vw,120px)} .last .get{justify-content:center;flex-direction:column}
 footer{padding:26px 0 40px;font-size:1rem;border-top:1px solid rgba(255,255,255,.28)} footer .wrap{display:flex;flex-wrap:wrap;gap:8px 26px} footer span{margin-right:auto}
-@media(max-width:860px){.wall{grid-template-columns:repeat(2,1fr)}.steps{grid-template-columns:1fr;gap:26px}.clocks{grid-template-columns:repeat(3,1fr)}
-.strip{display:flex;overflow-x:auto;gap:12px;margin-inline:-20px;padding:6px 20px 10px;scroll-snap-type:x proximity;scrollbar-width:none}.mood{flex:0 0 132px;scroll-snap-align:center}}
+/* wide screens: use the whole width, and fit the first view to the height */
+@media(min-width:861px){
+h1{font-size:min(8.9vw,27vh);white-space:nowrap;margin-left:-.04em} h1 br{display:none}
+.offer{display:flex;align-items:center;justify-content:space-between;gap:32px;margin-top:min(3vh,32px)} .offer .get{margin-top:0;flex-direction:row-reverse}
+.mood img{aspect-ratio:auto;height:clamp(64px,16vh,190px)} .strip{gap:clamp(12px,1.2vw,24px)}
+.steps b{font-size:clamp(1.5rem,2.2vw,2.6rem)} .steps li{font-size:clamp(1.1rem,1.35vw,1.5rem)}
+.warn{grid-template-columns:1fr 1fr}
+.wall{grid-template-columns:repeat(4,1fr)} .wall .big{aspect-ratio:auto} .wall .big img{position:absolute;inset:0}
+.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:clamp(40px,6vw,120px);align-items:start} .split .clocks,.split .qs{margin-top:0}
+.last h2{font-size:min(7.6vw,24vh)}
+}
+@media(max-width:860px){.steps{grid-template-columns:1fr;gap:26px}
+.strip{display:flex;overflow-x:auto;gap:12px;margin-inline:calc(var(--side)*-1);padding:6px var(--side) 10px;scroll-padding-inline:var(--side);scroll-snap-type:x proximity;scrollbar-width:none}.mood{flex:0 0 132px;scroll-snap-align:center}}
 @media(max-width:520px){.btn{width:100%}.get{align-items:stretch;flex-direction:column}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
+<script type="module">import start from "./app.js"; start({module_or_path:"app_bg.wasm"});</script>
 </head>
 <body>
 <div class="hero" id="top">
-  <picture><source media="(orientation:portrait)" srcset="media/m_sakura.jpg"><img class="still" id="still" src="media/l_sakura.jpg" alt=""></picture>
-  <video muted loop playsinline aria-hidden="true" tabindex="-1"></video><video muted loop playsinline aria-hidden="true" tabindex="-1"></video>
-  <header class="wrap"><a class="logo" href="#top"><img src="icon.png" alt="" width="40" height="40">SAGE</a><div class="now" id="now"></div></header>
-  <div class="wrap pitch">
-    <h1>Wallpapers <br>that move.</h1>
-    <p>Petals fall. Snow drifts. Your desktop comes alive, and it's free.</p>
-    <div class="get pc"><a class="btn" data-get href="https://github.com/sagnikvolt/SAGE/releases/download/v0.1.0/SAGE-0.1.0.msi">Download for Windows</a><span class="small">Windows 10 and 11. Tiny: 0.6 MB.</span></div>
-    <div class="phone"><div class="get"><button class="btn" data-share type="button">Send to my computer</button><span class="small" data-note role="status">SAGE is for Windows computers. Send yourself this page, then open it there.</span></div></div>
-  </div>
-  <div class="wrap moods"><p id="ml">Try one. Tap a mood and watch this page change.</p><div class="strip" role="group" aria-labelledby="ml" id="strip"></div></div>
+<picture><source media="(orientation:portrait)" srcset="media/m_sakura.jpg"><img class="still" id="still" src="media/l_sakura.jpg" alt=""></picture>
+<video muted loop playsinline aria-hidden="true" tabindex="-1"></video><video muted loop playsinline aria-hidden="true" tabindex="-1"></video>
+<header class="wrap"><a class="logo" href="#top"><img src="icon.png" alt="" width="40" height="40">SAGE</a><div class="now" id="now"></div></header>
+<div class="wrap pitch">
+<h1>Wallpapers <br>that move.</h1>
+<div class="offer"><p>Petals fall. Snow drifts. Your desktop comes alive, and it's free.</p><div><div class="get pc"><a class="btn" data-get="0.1.0" href="https://github.com/sagnikvolt/SAGE/releases/download/v0.1.0/SAGE-0.1.0.msi">Download for Windows</a><span class="small" role="status">Windows 10 and 11. Tiny: 0.6 MB.</span></div>
+<div class="phone"><div class="get"><button class="btn" data-share="https://sage.sagniknath.in/" type="button">Send to my computer</button><span class="small" role="status">SAGE is for Windows computers. Send yourself this page, then open it there.</span></div></div></div></div>
+</div>
+<div class="wrap moods"><p id="ml">Try one. Tap a mood and watch this page change.</p><div class="strip" role="group" aria-labelledby="ml"><button class="mood" type="button" aria-pressed="true" data-file="sakura" data-bg="#25264d" data-hi="#ffc4d6" data-ink="#3a1830"><img src="media/t_sakura.webp" alt="" width="640" height="360">Spring petals</button><button class="mood" type="button" aria-pressed="false" data-file="rainy" data-bg="#17121d" data-hi="#ffb37a" data-ink="#2c1508"><img src="media/t_rainy.webp" alt="" width="640" height="360">Rainy day</button><button class="mood" type="button" aria-pressed="false" data-file="snowfall" data-bg="#1d1f45" data-hi="#cfe0ff" data-ink="#141a3d"><img src="media/t_snowfall.webp" alt="" width="640" height="360">Winter night</button><button class="mood" type="button" aria-pressed="false" data-file="sunset" data-bg="#3a1836" data-hi="#ffc46b" data-ink="#3a1520"><img src="media/t_sunset.webp" alt="" width="640" height="360">Golden hour</button><button class="mood" type="button" aria-pressed="false" data-file="reef" data-bg="#04304a" data-hi="#7fe9f0" data-ink="#032a3b"><img src="media/t_reef.webp" alt="" width="640" height="360">Under the sea</button><button class="mood" type="button" aria-pressed="false" data-file="galaxy" data-bg="#0c0b18" data-hi="#ecd2ab" data-ink="#241a10"><img src="media/t_galaxy.webp" alt="" width="640" height="360">Outer space</button></div></div>
 </div>
 <main>
-<section><div class="wrap">
-  <h2>Ready in a minute.</h2>
-  <ol class="steps"><li><b>Download it</b>Press the button. It's a small file.</li><li><b>Open it</b>SAGE sets itself up and shows you the wallpapers.</li><li><b>Pick a favorite</b>Click a picture, and it's on your desktop.</li></ol>
-  <div class="warn"><p><b>Windows may say it "protected your PC".</b> It does this for new apps that aren't signed yet, and SAGE is one of them.</p><p>If you downloaded SAGE from this page, choose <b>More info</b>, then <b>Run anyway</b>.</p></div>
-</div></section>
-<section><div class="wrap"><h2>A scene for every mood.</h2><p class="lead">There are 17 in the app. Here are some favorites.</p><div class="wall" id="wall"></div></div></section>
-<section><div class="wrap"><h2>Clocks that match.</h2><p class="lead">Every scene comes with its own clock. Prefer another? Choose from 15, or hide it.</p>
-  <div class="clocks"><img src="media/clock_nordic.webp" alt="Thin digital clock" loading="lazy"><img src="media/clock_words.webp" alt="Clock that writes the time in words" loading="lazy"><img src="media/clock_stack.webp" alt="Tall stacked clock" loading="lazy"><img src="media/clock_orbit.webp" alt="Clock with orbiting dots" loading="lazy"><img src="media/clock_comic.webp" alt="Bold comic clock" loading="lazy"><img src="media/clock_frost.webp" alt="Round clock with hands" loading="lazy"></div></div></section>
-<section><div class="wrap"><h2>Good to know.</h2><div class="qs">
-  <details><summary>Is it really free?</summary><p>Yes. There are no ads, no account and nothing to pay.</p></details>
-  <details><summary>Will it slow down my computer?</summary><p>It's made to be light. When your windows cover the desktop, or the PC is locked, SAGE stops drawing and rests.</p></details>
-  <details><summary>What happens to my own wallpaper?</summary><p>Nothing. SAGE never changes it. Turn SAGE off, and your own wallpaper is back.</p></details>
-  <details><summary>How do I remove it?</summary><p>Open Windows Settings, go to Apps, find SAGE and choose Uninstall.</p></details>
-  <details><summary>Does it collect anything about me?</summary><p>No. SAGE never connects to the internet. Anyone can look through <a href="https://github.com/sagnikvolt/SAGE">all of its code</a>.</p></details>
-  <details><summary>Does it work on a Mac or phone?</summary><p>Not at the moment. It needs a computer with Windows 10 or 11.</p></details>
-</div></div></section>
-<section class="last"><div class="wrap"><h2>Give your desktop some life.</h2>
-  <div class="get pc"><a class="btn" data-get href="https://github.com/sagnikvolt/SAGE/releases/download/v0.1.0/SAGE-0.1.0.msi">Download for Windows</a></div>
-  <div class="phone"><div class="get"><button class="btn" data-share type="button">Send to my computer</button><span class="small" data-note role="status"></span></div></div></div></section>
+<section><div class="wrap"><h2>Ready in a minute.</h2><ol class="steps"><li><b>Download it</b>Press the button. It's a small file.</li><li><b>Open it</b>SAGE sets itself up and shows you the wallpapers.</li><li><b>Pick a favorite</b>Click a picture, and it's on your desktop.</li></ol>
+<div class="warn"><p><b>Windows may say it "protected your PC".</b> It does this for new apps that aren't signed yet, and SAGE is one of them.</p><p>If you downloaded SAGE from this page, choose <b>More info</b>, then <b>Run anyway</b>.</p></div></div></section>
+<section><div class="wrap"><h2>A scene for every mood.</h2><p class="lead">There are 17 in the app. Here are some favorites.</p></div><div class="wall"><figure class="big"><img src="media/l_snowfall.jpg" alt="" loading="lazy"><figcaption>Snowfall</figcaption></figure><figure><img src="media/t_aurora.webp" alt="" loading="lazy"><figcaption>Aurora</figcaption></figure><figure><img src="media/t_wanderer.webp" alt="" loading="lazy"><figcaption>Wanderer</figcaption></figure><figure><img src="media/t_neon.webp" alt="" loading="lazy"><figcaption>Neon Drive</figcaption></figure><figure><img src="media/t_isles.webp" alt="" loading="lazy"><figcaption>Sky Isles</figcaption></figure><figure><img src="media/t_sentinel.webp" alt="" loading="lazy"><figcaption>Sentinel</figcaption></figure><figure><img src="media/t_cosmos.webp" alt="" loading="lazy"><figcaption>Cosmos</figcaption></figure><figure class="big"><img src="media/l_reef.jpg" alt="" loading="lazy"><figcaption>Reef</figcaption></figure><figure><img src="media/t_train.webp" alt="" loading="lazy"><figcaption>Night Train</figcaption></figure><figure><img src="media/t_fireflies.webp" alt="" loading="lazy"><figcaption>Fireflies</figcaption></figure></div></section>
+<section><div class="wrap split"><div><h2>Clocks that match.</h2><p class="lead">Every scene comes with its own clock. Prefer another? Choose from 15, or hide it.</p></div><div class="clocks"><img src="media/clock_nordic.webp" alt="Thin digital clock" loading="lazy"><img src="media/clock_words.webp" alt="Clock that writes the time in words" loading="lazy"><img src="media/clock_stack.webp" alt="Tall stacked clock" loading="lazy"><img src="media/clock_orbit.webp" alt="Clock with orbiting dots" loading="lazy"><img src="media/clock_comic.webp" alt="Bold comic clock" loading="lazy"><img src="media/clock_frost.webp" alt="Round clock with hands" loading="lazy"></div></div></section>
+<section><div class="wrap split"><h2>Good to know.</h2><div class="qs"><details><summary>Is it really free?</summary><p>Yes. There are no ads, no account and nothing to pay.</p></details><details><summary>Will it slow down my computer?</summary><p>It's made to be light. When your windows cover the desktop, or the PC is locked, SAGE stops drawing and rests.</p></details><details><summary>What happens to my own wallpaper?</summary><p>Nothing. SAGE never changes it. Turn SAGE off, and your own wallpaper is back.</p></details><details><summary>How do I remove it?</summary><p>Open Windows Settings, go to Apps, find SAGE and choose Uninstall.</p></details><details><summary>Does it collect anything about me?</summary><p>No. SAGE never connects to the internet. Anyone can look through <a href="https://github.com/sagnikvolt/SAGE">all of its code</a>.</p></details><details><summary>Does it work on a Mac or phone?</summary><p>Not at the moment. It needs a computer with Windows 10 or 11.</p></details></div></div></section>
+<section class="last"><div class="wrap"><h2>Give your desktop some life.</h2><div class="get pc"><a class="btn" data-get="0.1.0" href="https://github.com/sagnikvolt/SAGE/releases/download/v0.1.0/SAGE-0.1.0.msi">Download for Windows</a><span class="small" role="status"></span></div>
+<div class="phone"><div class="get"><button class="btn" data-share="https://sage.sagniknath.in/" type="button">Send to my computer</button><span class="small" role="status"></span></div></div></div></section>
 </main>
 <footer><div class="wrap"><span>SAGE, made by <a href="https://sagniknath.in">Sagnik</a></span><a href="https://github.com/sagnikvolt/SAGE">Source code</a><a href="https://github.com/sagnikvolt/SAGE/issues">Report a problem</a></div></footer>
-<script>
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-// name, label, page colour, button colour, button text
-const M=[['sakura','Spring petals','#25264d','#ffc4d6','#3a1830'],['rainy','Rainy day','#17121d','#ffb37a','#2c1508'],['snowfall','Winter night','#1d1f45','#cfe0ff','#141a3d'],['sunset','Golden hour','#3a1836','#ffc46b','#3a1520'],['reef','Under the sea','#04304a','#7fe9f0','#032a3b'],['galaxy','Outer space','#0c0b18','#ecd2ab','#241a10']];
-const W=[['aurora','Aurora'],['wanderer','Wanderer'],['neon','Neon Drive'],['isles','Sky Isles'],['moonlit','Moonlit Sea'],['fireflies','Fireflies'],['sentinel','Sentinel'],['cosmos','Cosmos'],['train','Night Train'],['silk','Silk'],['sakura','Sakura'],['snowfall','Snowfall']];
-$('#wall').innerHTML=W.map(([k,l])=>`<figure><img src="media/t_${k}.webp" alt="" width="640" height="360" loading="lazy"><figcaption>${l}</figcaption></figure>`).join('');
-$('#strip').innerHTML=M.map(([k,l],i)=>`<button class="mood" type="button" aria-pressed="${!i}"><img src="media/t_${k}.webp" alt="" width="640" height="360">${l}</button>`).join('');
-const calm=matchMedia('(prefers-reduced-motion:reduce)'), tall=matchMedia('(orientation:portrait)'), still=$('#still'), src=$('picture source');
-let vids=$$('.hero video'), cur=0, seen=true;
-function show(i){
-  cur=i; const [k,,bg,hi,ink]=M[i], p=`media/${tall.matches?'m':'l'}_${k}`, r=document.documentElement.style;
-  r.setProperty('--bg',bg); r.setProperty('--hi',hi); r.setProperty('--ink',ink); $('meta[name=theme-color]').content=bg;
-  $$('.mood').forEach((b,n)=>b.setAttribute('aria-pressed',n==i));
-  if(calm.matches){ vids.forEach(v=>{v.pause();v.classList.remove('on')}); src.srcset=`media/m_${k}.jpg`; still.src=`media/l_${k}.jpg`; return; }
-  const [a,b]=vids; vids=[b,a]; // b comes in over a
-  b.oncanplay=()=>{ if(cur!=i) return; b.oncanplay=null; b.classList.add('on'); a.classList.remove('on'); if(seen) b.play().catch(()=>{}); setTimeout(()=>{ if(vids[0]==b) a.pause(); },1000); };
-  b.classList.remove('on'); b.src=p+'.mp4'; b.load();
-}
-$$('.mood').forEach((b,i)=>b.onclick=()=>{ if(i!=cur) show(i); });
-show(0); tall.addEventListener('change',()=>show(cur)); calm.addEventListener('change',()=>show(cur));
-new IntersectionObserver(e=>{ seen=e[0].isIntersecting; if(!calm.matches) seen?vids[0].play().catch(()=>{}):vids[0].pause(); }).observe($('.hero'));
-const tick=()=>{ const d=new Date(); $('#now').innerHTML=`<b>${d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</b>${d.toLocaleDateString([],{weekday:'long',day:'numeric',month:'long'})}`; setTimeout(tick,60000-d%60000); }; tick();
-// phones cannot run it: help people send the page to their computer
-if(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)||(/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1)) document.documentElement.classList.add('is-phone');
-$$('[data-share]').forEach(b=>b.onclick=async()=>{ const url='https://sage.sagniknath.in/', n=b.parentNode.querySelector('[data-note]');
-  if(navigator.share){ try{ await navigator.share({title:'SAGE: moving wallpapers for Windows',url}); return; }catch(e){ if(e.name=='AbortError') return; } }
-  try{ await navigator.clipboard.writeText(url); n.textContent='Link copied. Send it to yourself, then open it on your computer.'; }catch(e){ n.textContent='On your computer, open sage.sagniknath.in'; } });
-$$('[data-get]').forEach(a=>a.addEventListener('click',()=>{ const n=a.parentNode.querySelector('.small')||a.parentNode.appendChild(Object.assign(document.createElement('span'),{className:'small'})); n.setAttribute('role','status'); n.textContent='Downloading. When it is done, open the file SAGE-0.1.0.'; }));
-</script>
 </body>
 </html>
