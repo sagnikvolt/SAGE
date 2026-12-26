@@ -276,7 +276,7 @@ impl Gpu {
             shader
         });
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let index = scene.checked_sub(crate::FIRST_ART);
+        let index = scene.checked_sub(crate::FIRST_ART).filter(|&i| i < crate::ART.len());
         let art = index.map(|i| self.artwork_view(i)).transpose()?;
         let frame = Frame { res: [w, h], time, pad: index.unwrap_or(self.s_shape as usize) as f32 };
         let c = &self.context;
@@ -497,7 +497,7 @@ fn artwork_matches_source_and_animates() -> Result<()> {
             gpu.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
             let staging = staging.unwrap();
             let mut start_frame = Vec::new();
-            let times: &[f32] = if i == 0 || i == 3 {
+            let times: &[f32] = if i == 0 {
                 &[0., 0.75, 4., 6.3, 7., 12., 16., 20., 24., 32., 39.5, 40.]
             } else if i == 2 {
                 &[0.0, 0.75, 11.25, 12.8, 24.0, 29.25, 35.0, 43.0, 57.8, 61.5, 75.0]
@@ -551,9 +551,12 @@ fn render_quest() -> Result<()> {
 fn render_sunny() -> Result<()> { render_scene_preview(crate::FIRST_ART) }
 
 #[test]
-#[cfg(extras)]
 #[ignore = "Manual preview requires FFmpeg"]
-fn render_deck() -> Result<()> { render_scene_preview(crate::FIRST_ART + 3) }
+fn render_blockbound() -> Result<()> { render_scene_preview(SCENES.len() - 2) }
+
+#[test]
+#[ignore = "Manual preview requires FFmpeg"]
+fn render_pursuit() -> Result<()> { render_scene_preview(SCENES.len() - 1) }
 
 #[cfg(test)]
 fn render_scene_preview(scene: usize) -> Result<()> {
@@ -561,9 +564,11 @@ fn render_scene_preview(scene: usize) -> Result<()> {
     let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
     let quest = SCENES[scene].0 == "Pixel Quest";
     let i = scene.saturating_sub(crate::FIRST_ART);
-    let ship = i == 0 || i == 3;
+    let blocks = SCENES[scene].0 == "Blockbound";
+    let pursuit = SCENES[scene].0 == "Midnight Pursuit";
+    let ship = SCENES[scene].0 == "Thousand Sunny";
     let full = std::env::var_os(if ship { "FULL_SUNNY" } else { "FULL_JOURNEY" }).is_some();
-    let times = if quest { (0..384).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if ship && !full {
+    let times = if pursuit { (0..480).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if blocks { (0..960).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if quest { (0..384).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if ship && !full {
         vec![0.,1.2,2.5,3.5,4.5,5.7,6.18,6.55,7.15,8.4,11.,13.,15.,17.,19.,21.,23.,25.,27.,29.,31.,33.,35.,37.,39.96]
     } else if full { (0..if ship {960} else {1800}).map(|n| n as f32 / 24.).collect::<Vec<_>>() }
         else { vec![0., 12.8, 23., 28.5, 29., 29.25, 29.5, 30., 34., 36., 43., 50., 52., 56.5, 57.5, 57.9, 58.3, 58.65, 59., 74.96] };
@@ -572,7 +577,7 @@ fn render_scene_preview(scene: usize) -> Result<()> {
     let mut video = std::process::Command::new("ffmpeg")
         .args(["-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgba","-s",&dimensions,"-r","24","-i","-",
             "-pix_fmt","yuv420p","-crf","16","-preset","veryfast","-movflags","+faststart",
-            if quest { "Pixel-Quest.mp4" } else if i==3 { if full { "Sunny-on-Deck.mp4" } else { "target/deck-check.mp4" } }
+            if quest { "Pixel-Quest.mp4" } else if blocks { "Blockbound.mp4" } else if pursuit { "Midnight-Pursuit.mp4" }
             else if i==0 { if full { "Thousand-Sunny.mp4" } else { "target/sunny-check.mp4" } }
             else if full { "Moonlit-Forest.mp4" } else { "target/journey-check.mp4" }])
         .stdin(std::process::Stdio::piped()).spawn().unwrap();

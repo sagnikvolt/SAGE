@@ -2110,3 +2110,214 @@ float4 train(float4 pos : SV_Position) : SV_Target {
 
 Texture2D<float4> clock_image : register(t0);
 float4 clock(float4 pos : SV_Position) : SV_Target { return clock_image.Load(int3(pos.xy - res, 0)); }
+
+// Blockbound. A 60-tile circuit, with a three-plane backdrop.
+float bbFloor(float x) {
+    float k=floor(frac(x/320)*4);
+    return 136-16*min(k,4-k);
+}
+bool bbRect(float2 p,float x,float y,float w,float h) {
+    p-=float2(x,y);
+    return all(p>=0) && all(p<float2(w,h));
+}
+float3 bbColor(int n) {
+    return float3((n>>16)&255,(n>>8)&255,n&255)/255.;
+}
+float4 blockbound(float4 pos:SV_Position):SV_Target {
+    float2 p=floor((pos.xy-res*.5)*180/res.y)+float2(160,90);
+    float t=fmod(time,40), a=t*.15707963, scroll=floor(t*24);
+    float day=smoothstep(-.38,.38,cos(a)), dusk=1-smoothstep(0,.45,abs(cos(a)));
+    float3 light=lerp(float3(.26,.34,.58),float3(1,1,1),day)+dusk*float3(.35,.04,0);
+    float3 sky=lerp(bbColor(0x101637),bbColor(0x3895ec),day);
+    float3 c=lerp(sky,lerp(lerp(bbColor(0x5261a7),bbColor(0xfff1bd),day),bbColor(0xff8056),dusk),saturate(p.y/103));
+    float star=hash(p);
+    if(star>.995) c+=(1-day)*(.55+.35*sin(a*40+star*9000));
+    float2 sun=p-float2(224+52*sin(a),30+84*(1-abs(cos(a))));
+    float3 glow=lerp(bbColor(0xaceaff),bbColor(0xffdc6c),day);
+    c+=glow*.55*exp(-length(sun)*.052);
+    if(max(abs(sun.x),abs(sun.y))<=10) c=lerp(bbColor(0xdcfbff),bbColor(0xffffcd),day);
+    float2 cloud=floor((p+float2(t*4,0))/4);
+    float cx=frac(cloud.x/40)*40;
+    if(abs(cloud.y-11+floor(cx/20)*5)<floor(1+4*sin(cx*.15708)*sin(cx*.15708)) && frac(cx/20)<.85)
+        c=lerp(c,float3(1,.96,.9),.18+.59*day);
+    float bx=floor((p.x+t*4)/5)*5;
+    float peak=94-32*abs(sin(bx*.03926991))-11*sin(bx*.11780972);
+    if(p.y>peak) c=lerp(c,(p.y<peak+6 && peak<66? bbColor(0xf1faff):bbColor(0x668eb5))*light,.78);
+    [unroll] for(int layer=0;layer<2;layer++){
+        float x=frac((p.x+floor(t*(8+4*layer)))/160)*160;
+        float id=floor(x/20);
+        float b=103+layer*10-8*sin(id*.785398);
+        float h=b-17-floor(hash(float2(id,layer))*20);
+        float dx=abs(frac(x/20)*20-10);
+        if(p.y>=b || (dx<2 && p.y>=h) || (dx<=9 && p.y>=h+floor(dx/6)*6 && p.y<h+18))
+            c=lerp(c,(layer==0?bbColor(0x428b92):bbColor(0x246961))*light,.76);
+    }
+    float x=frac((p.x+scroll)/960)*960;
+    float y=p.y-bbFloor(x);
+    float2 world=float2(x,p.y);
+    float r=hash(floor(world/2)), grain=hash(world);
+    float cell=floor(x/80), dx=frac(x/80)*80-40;
+    float high=56+floor(hash(float2(cell,43))*4)*8;
+    float cy=y+high, width=abs(dx);
+    if(width<7 && cy>=0) {
+        c=(dx< -4?bbColor(0xbc7846):dx>3?bbColor(0x502d34):bbColor(0x905235))*(.7+.45*hash(floor(world/float2(2,9))))*light;
+    }
+    if(cy>=-14 && cy<22 && width<(cy< -6?15:cy<12?30:23) && (r>.06 || width<14)){
+        float v=r*.38+grain*.14+hash(floor(world/6))*.34-cy*.017-dx*.003;
+        float3 leaves=v<.16?bbColor(0x16483c):v<.43?bbColor(0x217344):v<.68?bbColor(0x50aa44):bbColor(0xa3db4e);
+        if(cell==3||cell==7||cell==10) leaves=lerp(bbColor(0x932f42),bbColor(0xffcb4c),saturate(v+.13));
+        c=leaves*light;
+        if(r>.987 && cy>4) c=bbColor(0xef473c)*light;
+    }
+    float u=frac(x/16)*16, seed=hash(float2(floor(x/16),5));
+    if(y<0 && y>-3-floor(grain*5) && seed>.33) c=bbColor(0x77bd38)*light;
+    if(seed<.33 && y>=-8 && y<0){
+        if(abs(u-8)<2)c=bbColor(0xffdeb2)*light;
+        if(abs(u-8)<(y< -6?3:5) && y< -3)c=(r>.83?bbColor(0xfff3d5):bbColor(0xf34632))*light;
+    }
+    if(y>=0){
+        float d=y+floor(hash(floor(world/4))*4);
+        float3 dirt=lerp(bbColor(0x663e37),bbColor(0xb3774b),r*.8+grain*.2);
+        if(d>29) {
+            dirt=lerp(bbColor(0x333045),bbColor(0x776980),r*.6+grain*.25);
+            if(hash(floor(world/12))>.78 && r>.74) dirt=bbColor(0x48ebed);
+        }
+        if(d<7) dirt=lerp(bbColor(0x307331),bbColor(0x8fca39),r);
+        if(y<2) dirt=bbColor(0xb3e655);
+        c=dirt*light*(1-.5*saturate(y/45))*(u==0||frac(y/16)==0?.86:1);
+    }
+    // Feet follow the same height function as the blocks. Jump before each ledge.
+    float foot=scroll+136, edge=floor((foot+40)/80)*80;
+    float f=saturate((foot-edge+11)/22);
+    float base=lerp(bbFloor(edge-1),bbFloor(edge),f)-68*f*(1-f);
+    float2 q=p-float2(136,round(base));
+    float stepX=round(5*sin(t*6.2831853));
+    float3 ink=bbColor(0x221b32), amber=bbColor(0xffa529);
+    float3 bodyLight=lerp(light,float3(1,1,1),.38);
+    [unroll] for(int j=0;j<2;j++){
+        float2 leg=q;
+        leg.x-=round((j==0?1:-1)*stepX*saturate((q.y+12)/10));
+        if(bbRect(leg,-3,-12,6,12)) c=(leg.y>=-3?ink:bbColor(j==0?0x263250:0x40577a))*bodyLight;
+    }
+    q.y+=round(abs(stepX)*.24);
+    if(bbRect(q,-10,-23,6,12))c=bbColor(0x733d32)*bodyLight;
+    if(bbRect(q,-6,-24,12,14))c=(q.x< -3?bbColor(0x136672):bbColor(0x23b3a3))*bodyLight;
+    if(bbRect(q,-9,-37,18,15))c=(q.y< -35?bbColor(0xffdf5c):q.x< -6?bbColor(0xc65c21):amber)*bodyLight;
+    if(bbRect(q,-3,-32,12,9))c=ink;
+    if(bbRect(q,0,-30,2,4)||bbRect(q,6,-30,2,4))c=bbColor(0x99ffff);
+    if(bbRect(q,-8,-23,15,3)||bbRect(q,-19,-23+round(2*sin(a*32+q.x*.4)),12,3)) c=bbColor(0xff4234)*bodyLight;
+    if(bbRect(q,-2,-19,14,5))c=(q.x>=8?amber:bbColor(0x20918c))*bodyLight;
+    float2 lamp=q-float2(13,-11+round(stepX*.23));
+    if(bbRect(lamp,-3,-5,7,9))c=ink;
+    if(bbRect(lamp,-2,-3,5,5))c=bbColor(0xffef89);
+    c+=float3(1,.54,.11)*exp(-length(lamp)*.112)*(1.2-day+.08*sin(a*41));
+    return float4(c,1);
+}
+
+// Midnight Pursuit. Travel along four straights joined by tangent quarter circles.
+// xy is the axle centre, zw is the forward vector.
+float4 mpRoute(float t,float radius) {
+    float k=floor(frac(t*.25)*4);
+    float arc=radius*1.57079633;
+    float d=frac(t)*(180+arc);
+    float a=max(0,d-180)/radius;
+    float2 dir=float2(cos(a),sin(a));
+    float2 p=float2(70+min(180,d),70)+radius*float2(dir.y,-dir.x)-160;
+    [unroll] for(int i=0;i<3;i++) if(k>i){
+        dir=float2(-dir.y,dir.x);
+        p=float2(-p.y,p.x);
+    }
+    return float4(p+160,dir);
+}
+float3 mpAuto(float3 c,float2 pt,float4 car,int style,float t) {
+    float2 d=pt-car.xy;
+    float2 p=float2(dot(d,car.zw),dot(d,float2(-car.w,car.z)));
+    float x=p.x,y=abs(p.y);
+    float3 paint=style==0?bbColor(0xff4136):style==1?bbColor(0xd2e2f4):style==2?bbColor(0xffad23):bbColor(0x38cfc1);
+    float3 dark=bbColor(0x090f1d);
+    float3 flash=sin(t*9.424778)>0?float3(.08,.38,1):float3(1,.04,.11);
+    if(style==1)c+=flash*.56*exp(-length(d)*.054);
+    if(x>14)c+=float3(.66,.81,.77)*saturate(1-(x-14)/50)*saturate(1-abs(y-5)/(3+.23*(x-14)));
+    if(x< -12)c+=float3(.76,.015,.014)*exp(-abs(y-5)*.35+(x+12)*.13);
+    if(abs(x+2)<18 && abs(p.y-2)<10)c*=.44;
+    if(abs(x)<17 && y<8 && abs(x)+y<23) {
+        c=paint*(1-.24*step(5,y)-.25*step(0,p.y));
+        if(y>7||abs(x)>16)c=dark;
+        if(abs(x+1)<10 && y<6.6)c=dark;
+        if(abs(x+1)<9 && y<5.6)c=lerp(bbColor(0x142036),bbColor(0x5284a4),frac((x+p.y*.45)*.083));
+        if(abs(x+2)<5 && y<6)c=paint;
+        if(style==0 && y<3 && y>1 && (abs(x+2)<5||x>9||x< -11)) c=bbColor(0xffdfaf);
+        if(style==1){
+            if(abs(x+2)<2 && y<6)c=p.y>0?float3(1,.03,.07):float3(.02,.36,1);
+            c+=flash*exp(-abs(x+2)*.32);
+        }
+        if(style==2 && abs(x+2)<2 && y<4)c=float3(1,.99,.63);
+        if(x>13 && y>3 && y<6.5)c=float3(1,1,.9);
+        if(x< -14 && y>2 && y<6.5)c=float3(1,.04,.03);
+        if(abs(x+13)<1 && style==0)c=dark;
+    }
+    return c;
+}
+float4 pursuit(float4 pos:SV_Position):SV_Target {
+    float t=fmod(time,20), phase=t/5+.25;
+    float4 hero=mpRoute(phase,54);
+    float2 cam=lerp(hero.xy,mpRoute(phase+.24,54).xy,.52);
+    float2 p=floor((pos.xy-.5*res)*225/res.y+cam)+.5;
+    float2 block=floor(p/320), local=frac(p/320)*320-160;
+    float2 road=160-abs(local);
+    float v=min(road.x,road.y), u=max(road.x,road.y);
+    float grain=hash(p), r=hash(block);
+    float3 c=bbColor(0x293044)*(.77+.28*grain+.13*noise(p/12));
+    float3 neon=r<.33?bbColor(0xff447c):r<.65?bbColor(0x27dfff):bbColor(0xffac42);
+    if(u>52){
+        if(v<2 && v>1)c=bbColor(0xffba57);
+        if(abs(v-29)<.9 && frac(u/20)<.53)c=bbColor(0xa7b5c4);
+        if(v>46)c=bbColor(0xd3caaf);
+        if(u<62 && v<46 && frac(v/7)<.57)c=bbColor(0xadb7c6);
+        if(u>65 && u<67 && v<46)c=bbColor(0xc9c6bf);
+    }
+    if(v>48){
+        c=bbColor(0x535772)*(.87+.21*grain);
+        if(min(frac(p.x/12),frac(p.y/12))<.07)c*=.68;
+        if(v<51)c=frac(u/10)<.5?bbColor(0xd33d58):bbColor(0xffe7c6);
+        float2 tile=abs(frac((local+32)/64)*64-32);
+        float2 lamp=float2(v-55, road.x>road.y ? tile.x:tile.y);
+        float l=length(lamp);
+        if(l<3)c=bbColor(0xffed9c);
+        if(v>66)c*=.44;
+        // Facades, lit window rows and a raised roof parapet.
+        if(v>70){
+            c=bbColor(0x171933);
+            float along=road.x>road.y?local.x:local.y;
+            if(frac(along/10)<.68 && frac(v/7)<.55 && hash(float2(floor(along/10),floor(v/7)))>.25)
+                c=lerp(neon,bbColor(0xffffcb),.35)*.85;
+            if(v<72 || v>84)c=neon;
+            if(v>86){
+                c=lerp(bbColor(0x323351),bbColor(0x515974),r)*(.8+grain*.19);
+                if(v<89)c=bbColor(0x878ba6);
+                if(v>91 && v<94)c*=.55;
+                tile=abs(abs(local)-39);
+                if(tile.x<15 && tile.y<13){
+                    c=bbColor(0x161f32);
+                    if(tile.x<13 && tile.y<11)c=bbColor(0x71788d);
+                    if(length(tile)<9)c=frac(atan2(tile.y,tile.x)*1.92+t*2)<.47?bbColor(0x293048):bbColor(0x121834);
+                }
+            }
+        }
+        c+=float3(1,.59,.23)*exp(-l*.119)+neon*.38*exp(-abs(v-72)*.14);
+    }
+    if(v<=48){
+        float l=length(float2(v-55,abs(frac((u+32)/64)*64-32)));
+        c+=float3(.93,.52,.24)*exp(-l*.093);
+    }
+    // Two-way traffic on the outer lanes.
+    [unroll] for(int i=0;i<4;i++){
+        float4 taxi=mpRoute(i+.64-phase,85);
+        taxi.zw=-taxi.zw;
+        c=mpAuto(c,p,taxi,i%2+2,t);
+    }
+    c=mpAuto(c,p,mpRoute(phase-.56+.04*sin(t*1.256637),44),1,t+.19);
+    c=mpAuto(c,p,mpRoute(phase-.32+.04*cos(t*1.5707963),57),1,t);
+    c=mpAuto(c,p,hero,0,t);
+    return float4(c*(1-.42*dot(pos.xy/res-.5,pos.xy/res-.5)),1);
+}

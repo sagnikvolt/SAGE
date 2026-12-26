@@ -24,8 +24,8 @@ const MATCH: [usize; crate::SCENES.len()] = [
     13,
     #[cfg(extras)]
     14,
-    #[cfg(extras)]
-    12,
+    10, // Blockbound
+    8, // Midnight Pursuit
 ];
 /// `Settings::clock`: 0 is off, 1 follows the scene, and from 2 on it is a fixed style.
 pub const CHOICES: usize = STYLES.len() + 2;
@@ -89,8 +89,8 @@ const LOOKS: [Look; crate::SCENES.len()] = [
     look(0xFFF8DE, 0xFFDC89, 0xFFB287, 0x442544, 1.0, (0.46, 0.105)), // Konoha Sunset
     #[cfg(extras)]
     look(0xFFF4C0, 0xA5E8CD, 0xA6C9FE, 0x08112B, 1.0, (0.61, 0.13)), // Moonlit Forest
-    #[cfg(extras)]
-    look(0xFFFFFF, 0xFFDF62, 0xA1F9FF, 0x062457, 1.0, (0.89, 0.17)), // Sunny on Deck
+    look(0xFFFFEF, 0xFFD15B, 0xBAFFDA, 0x142747, 1.0, (0.18, 0.16)), // Blockbound
+    look(0xECFAFF, 0xFF4671, 0x4EEAFF, 0x06091D, 1.0, (0.17, 0.15)), // Midnight Pursuit
 ];
 
 // ---- drawing ----

@@ -4,8 +4,8 @@ use windows::core::PCSTR;
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 
 /// konoha.hlsl first: it declares the painting that the later ones use.
-const EXTRAS: [&str; 5] =
-    ["src/quest.hlsl", "src/konoha.hlsl", "src/journey.hlsl", "src/sunny.hlsl", "src/deck.hlsl"];
+const EXTRAS: [&str; 4] =
+    ["src/quest.hlsl", "src/konoha.hlsl", "src/journey.hlsl", "src/sunny.hlsl"];
 
 fn main() {
     println!("cargo:rerun-if-changed=src/scenes.hlsl");
@@ -55,9 +55,11 @@ fn main() {
         ("sentinel", "ps_4_0"),
         ("skyisles", "ps_4_0"),
         ("clock", "ps_4_0"),
+        ("blockbound", "ps_4_0"),
+        ("pursuit", "ps_4_0"),
     ];
     if extras {
-        shaders.extend(["quest", "artwork", "sunny", "journey", "deck"].map(|name| (name, "ps_4_0")));
+        shaders.extend(["quest", "artwork", "sunny", "journey"].map(|name| (name, "ps_4_0")));
     }
     // One thread each: faster, and the compiler needs far more stack than the main thread has.
     std::thread::scope(|scope| {

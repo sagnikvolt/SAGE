@@ -18,7 +18,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // `extras` is set by build.rs when the private scenes are there. They are not in the public code.
-pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 22 } else { 17 }] = [
+pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 23 } else { 19 }] = [
     ("Aurora", include_bytes!(concat!(env!("OUT_DIR"), "/aurora.cso"))),
     ("Silk", include_bytes!(concat!(env!("OUT_DIR"), "/silk.cso"))),
     ("Sunset", include_bytes!(concat!(env!("OUT_DIR"), "/sunset.cso"))),
@@ -44,22 +44,20 @@ pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 22 } else { 17 }] = [
     ("Konoha Sunset", ART_SHADER),
     #[cfg(extras)]
     ("Moonlit Forest", include_bytes!(concat!(env!("OUT_DIR"), "/journey.cso"))),
-    #[cfg(extras)]
-    ("Sunny on Deck", include_bytes!(concat!(env!("OUT_DIR"), "/deck.cso"))),
+    ("Blockbound", include_bytes!(concat!(env!("OUT_DIR"), "/blockbound.cso"))),
+    ("Midnight Pursuit", include_bytes!(concat!(env!("OUT_DIR"), "/pursuit.cso"))),
 ];
 #[cfg(extras)]
 const ART_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/artwork.cso"));
-const ART: [&[u8]; if cfg!(extras) { 4 } else { 0 }] = [
+const ART: [&[u8]; if cfg!(extras) { 3 } else { 0 }] = [
     #[cfg(extras)]
     include_bytes!("../art/voyage.png"),
     #[cfg(extras)]
     include_bytes!("../art/sunset.png"),
     #[cfg(extras)]
     include_bytes!("../art/forest.png"),
-    #[cfg(extras)]
-    include_bytes!("../art/sunny-deck.png"),
 ];
-const FIRST_ART: usize = SCENES.len() - ART.len();
+const FIRST_ART: usize = if cfg!(extras) { 18 } else { SCENES.len() };
 pub const FPS: [u32; 4] = [15, 24, 30, 60];
 /// Render resolution, as a percentage of the screen in each direction.
 pub const QUALITY: [(&str, u32); 3] = [("Low (50%)", 50), ("Medium (75%)", 75), ("Full (100%)", 100)];
