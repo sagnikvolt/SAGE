@@ -1,0 +1,24 @@
+# Everything stays private unless it is named here
+/*
+!/.gitignore
+!/README.md
+!/Cargo.toml
+!/Cargo.lock
+!/build.rs
+!/app.ico
+!/app.manifest
+!/docs/
+/docs/*
+!/docs/gallery.png
+!/installer/
+/installer/*
+!/installer/build.py
+!/src/
+/src/*
+!/src/main.rs
+!/src/clock.rs
+!/src/gallery.rs
+!/src/gfx.rs
+!/src/name.rs
+!/src/shell.rs
+!/src/scenes.hlsl
