@@ -343,10 +343,40 @@ fn pace() -> Result<()> {
         last = Instant::now();
     }
     let normal = { let mut g: Vec<f32> = gaps.iter().map(|g| g.0).collect(); g.sort_by(f32::total_cmp); g[g.len() / 2] };
-    let late: Vec<_> = gaps.iter().filter(|g| g.0 > 12.5).collect();
+    let late: Vec<_> = gaps.iter().filter(|g| g.0 > normal * 1.5).collect();
     println!("late (second, ms): {}", late.iter().map(|g| format!("{:.2}:{:.0}", g.1, g.0)).collect::<Vec<_>>().join(" "));
     work.sort_by(f32::total_cmp);
     println!("{} frames, one every {normal:.2} ms; {} late ({:.0}%), longest {:.1}", gaps.len(), late.len(), 100.0 * late.len() as f32 / gaps.len() as f32, gaps.iter().map(|g| g.0).fold(0.0, f32::max));
+    println!("pictures {} times slower, frame {:.4}", app.effort.slower, app.effort.frame);
     println!("work: median {:.2}, 99% under {:.2} ms", work[work.len() / 2], work[work.len() * 99 / 100]);
+    unsafe { DestroyWindow(hwnd) }
+}
+
+/// Whenever it comes after a change of page, one click on the settings opens them.
+#[test]
+fn one_click_opens_settings() -> Result<()> {
+    let hwnd = window(1200, 800)?;
+    let mut app = App::new(hwnd)?;
+    app.filmed = true;
+    app.running = true;
+    let at = |tab: usize| ([(884.0, 555.0), (789.0, 555.0), (620.0, 555.0)][tab], tab);
+    let mut missed = Vec::new();
+    for ((spot, tab), from) in [(at(0), 1), (at(1), 0), (at(2), 0), (at(0), 2)] {
+        for wait in [0, 2, 7, 14] {
+            app.press_tab(from);
+            app.input.mouse = None;
+            (0..45).try_for_each(|_| app.frame())?;
+            app.press_tab(tab);
+            (0..wait).try_for_each(|_| app.frame())?;
+            app.input.mouse = Some(spot);
+            app.input.click = Some((spot, spot));
+            app.frame()?;
+            if !app.dock.settings_open() {
+                missed.push((from, tab, wait));
+            }
+            app.dock.close();
+        }
+    }
+    assert!(missed.is_empty(), "missed (from, to, frames): {missed:?}");
     unsafe { DestroyWindow(hwnd) }
 }

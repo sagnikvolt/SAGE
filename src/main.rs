@@ -537,6 +537,7 @@ fn run() -> Result<()> {
         let mut watch = update::Watch::new();
         let mut pressed: Option<POINT> = None;
         let mut noticed = false;
+        let mut gallery = false;
 
         loop {
             let mut msg = MSG::default();
@@ -609,6 +610,7 @@ fn run() -> Result<()> {
                     && DISPLAY_ON.load(Relaxed)
                     && !(settings.pause_on_battery && on_battery())
                     && !shell::is_locked();
+                gallery = shell::gallery_in_use();
                 let was_drawing = drawing;
                 drawing = renderer.as_mut().is_some_and(|r| r.update_visibility(allowed));
                 if was_drawing && !drawing {
@@ -660,7 +662,7 @@ fn run() -> Result<()> {
             let lively = renderer.as_ref().is_some_and(|r| r.lively());
             let mut fps = FPS[settings.fps];
             if let Some(r) = renderer.as_mut().filter(|_| drawing) {
-                match r.keep_up(fps) {
+                match r.keep_up(fps, gallery) {
                     Ok(n) => fps = n,
                     Err(e) => {
                         log_once(&e, &mut last_error);

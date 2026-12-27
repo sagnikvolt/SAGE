@@ -1,10 +1,11 @@
 //! One picture of the window: what is where, how it moves, and in which order it is drawn.
 use super::panel::Bench;
 use super::*;
-use crate::gfx::Look;
+use crate::gfx::{Look, MOVING};
 
 /// The size of the picture that the soft glow comes from.
 pub const GLOW: (u32, u32) = (32, 18);
+pub const MIST: (u32, u32) = (128, 72);
 /// The window's own buttons, at the top right.
 pub const BUTTON: Point = (46.0, 34.0);
 const BACK: u32 = 0x090B10;
@@ -62,9 +63,7 @@ impl App {
     }
 
     fn draw_frame(&mut self) -> Result<()> {
-        // Asking the wallpaper can take a moment, so it waits until nothing moves, but not for ever.
-        let late = Instant::now().saturating_duration_since(self.next_query);
-        if self.hand.is_none() && (self.starting.is_some() || late > Duration::ZERO && (!self.motion.moving || late > Duration::from_secs(1))) {
+        if self.hand.is_none() && Instant::now() >= self.next_query {
             self.query();
         }
         unsafe {
@@ -77,12 +76,16 @@ impl App {
             }
             let (width, height) = (client.right as f32, client.bottom as f32);
 
+            let quick = self.wait() == 0;
             let now = Instant::now();
             let passed = if self.filmed { 1.0 / 60.0 } else { (now - self.last_frame).as_secs_f32() };
             self.last_frame = now;
             self.period = mix(self.period, passed.min(0.05), 0.1);
+            if quick && self.motion.moving && passed < 0.25 {
+                self.effort.frame = mix(self.effort.frame, passed, 0.08);
+            }
             self.wall += passed.min(0.25);
-            self.motion.dt = passed.min(0.05); // after a hiccup things go on from where they were
+            self.motion.dt = passed.min(0.1); // on time even if frames are late, but after a hiccup things go on from where they were
             self.motion.moving = false;
             // Wallpapers move only while this window is the one in use.
             let active = cfg!(test) || GetForegroundWindow() == self.hwnd;
@@ -100,6 +103,7 @@ impl App {
             self.dc.SetDpi(96.0, 96.0);
             self.dc.BeginDraw();
             self.layout(width / unit, height / unit, unit);
+            MOVING.store(self.motion.moving, Relaxed);
             self.dc.EndDraw(None, None)?;
             self.dc.SetTarget(None);
             list.Close()?;
@@ -109,13 +113,17 @@ impl App {
             self.gpu.device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
             let target = target.unwrap();
             let base = color(BACK, 1.0);
-            let ambient = Panel {
-                bounds: [0.0, 0.0, width, height],
+            let whole = |size: (f32, f32)| Panel {
+                bounds: [0.0, 0.0, size.0, size.1],
                 ring: [base.r, base.g, base.b, 0.0],
                 unit, alpha: 1.0,
                 ..Panel::default()
             };
-            self.gpu.draw_panel(&self.look, Look::Ambient, &target, &self.glow.view, &ambient, 0.0);
+            if !self.misty {
+                self.misty = true;
+                self.gpu.draw_panel(&self.look, Look::Mist, &self.mist.target, &self.glow.view, &whole((MIST.0 as f32, MIST.1 as f32)), 0.0);
+            }
+            self.gpu.draw_panel(&self.look, Look::Ambient, &target, &self.mist.view, &whole((width, height)), 0.0);
             for p in self.panels.iter().chain(&self.on_top) {
                 if p.sides.is_some() {
                     self.gpu.only_between(&self.look, p.sides);
@@ -231,8 +239,10 @@ impl App {
         let hero = self.hero.as_mut().unwrap();
         let wanted = self.ready[scene].load(Relaxed)
             && (hero.strip > 0 || hero.scenes[0] != Some(scene) || (active && self.wall - hero.made >= seconds - 0.004));
+        // A card with much to do draws no new pictures while the page moves
+        let gliding = self.effort.slower > 1.0 && ((self.scroll.at - self.scroll_to).abs() > 1.0 || self.tab_age < 0.5);
         let mut finished = false;
-        if wanted {
+        if wanted && !(gliding && hero.scenes[0] == Some(scene)) {
             if hero.strip == 0 {
                 (hero.time, hero.made, hero.rows) = (self.clock, self.wall, rows);
                 hero.parts = if fast && !new { (seconds / self.period.max(0.001)).round().clamp(1.0, most) as u32 } else { 1 };
@@ -260,12 +270,13 @@ impl App {
             };
             self.gpu.draw_panel(&self.look, Look::Soften, &self.glow.target, &hero.faces[0].view, &some, 0.0);
             self.glowed = Some(self.wall);
+            self.misty = false;
         }
 
         // The cards, those that waited longest first
         let mut due: Vec<usize> = (0..SCENES.len())
             .filter(|&i| self.visible >> i & 1 != 0 && self.ready[i].load(Relaxed))
-            .filter(|&i| self.drawn[i].map_or(true, |t| active && self.wall - t >= seconds - 0.004))
+            .filter(|&i| self.drawn[i].map_or(true, |t| active && !gliding && self.wall - t >= seconds - 0.004))
             .collect();
         due.sort_by(|&a, &b| self.drawn[a].unwrap_or(-1.0).total_cmp(&self.drawn[b].unwrap_or(-1.0)));
         if !fast || due.len() < 2 {
@@ -291,16 +302,16 @@ impl App {
         self.panels.clear();
         self.on_top = None;
         self.tab_age += self.motion.dt;
-        let scroll = self.motion.go(&mut self.scroll, self.scroll_to, 15.0, 0.08);
+        let scroll = self.motion.go(&mut self.scroll, self.scroll_to, 22.0, 0.08);
         let view = rect(0.0, TOP, width, height - TOP);
 
         self.news.since += self.motion.dt;
         let tools = self.motion.springs.get(&key("page", 0)).map_or(0.0, |s| s.at);
         self.top_strip(width, tools);
-        let open = self.motion.ease(key("open", 0), (self.tab == Tab::Updates) as u8 as f32, 9.0).clamp(0.0, 1.0);
+        let open = self.motion.ease(key("open", 0), (self.tab == Tab::Updates) as u8 as f32, 14.0).clamp(0.0, 1.0);
         let (tall, rows) = Self::hero_shape(width, height, open);
         // From the large view to a small screen beside the switches, and back
-        let page = self.motion.ease(key("page", 0), (self.tab == Tab::Widgets) as u8 as f32, 9.0).clamp(0.0, 1.0);
+        let page = self.motion.ease(key("page", 0), (self.tab == Tab::Widgets) as u8 as f32, 15.0).clamp(0.0, 1.0);
         let fold = self.motion.ease(key("fold", 0), self.bench.folded as u8 as f32, 13.0).clamp(0.0, 1.0);
         let bench = |folded: bool| Bench::new(width, Self::dock_top(height), folded);
         let bench = Bench::between(bench(false), bench(true), fold);
@@ -365,7 +376,7 @@ impl App {
         let hero = self.hero.as_ref()?;
         let fresh = hero.scenes[0] == Some(self.scene);
         let views = [0, 2].map(|i| (hero.scenes[i].is_some()).then(|| hero.faces[i].view.clone()));
-        let here = self.motion.ease(key("hero", 0), (fresh || views[1].is_some()) as u8 as f32, 7.0);
+        let here = self.motion.ease(key("hero", 0), (fresh || views[1].is_some()) as u8 as f32, 12.0);
         let crop = [0.0, mix(rows[0], 0.0, page), 1.0, mix(rows[1], 1.0, page)];
         let (melt, round) = (mix(MELT, 1.0, page), 14.0 * unit * page);
         let large = Panel {
@@ -579,10 +590,10 @@ impl App {
 
             // They arrive one after another
             if c.age == 0.0 {
-                c.delay = column as f32 * 0.035 + if self.tab_age < 0.3 { line as f32 * 0.06 } else { 0.0 };
+                c.delay = column as f32 * 0.02 + if self.tab_age < 0.3 { line as f32 * 0.035 } else { 0.0 };
             }
             c.age += self.motion.dt;
-            let arrived = if self.motion.still { 1.0 } else { settle((c.age - c.delay) / 0.55) };
+            let arrived = if self.motion.still { 1.0 } else { settle((c.age - c.delay) / 0.36) };
             self.motion.moving |= arrived < 1.0;
 
             let hover = self.motion.go(&mut c.hover, (response.hover || response.focus) as u8 as f32, 13.0, 0.003);

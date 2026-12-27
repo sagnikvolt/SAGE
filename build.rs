@@ -69,7 +69,7 @@ fn main() {
         compile(&petal, &out, &format!("petal{i}"), "ps_4_0");
     }
     let interface = fs::read("src/interface.hlsl").unwrap();
-    for entry in ["panel", "soften", "ambient", "emblem"] {
+    for entry in ["panel", "soften", "mist", "ambient", "emblem"] {
         compile(&interface, &out, entry, "ps_4_0");
     }
     compile(&fs::read("src/widgets.hlsl").unwrap(), &out, "sprite", "ps_4_0");

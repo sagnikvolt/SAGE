@@ -107,7 +107,7 @@ impl App {
         let total: f32 = words.iter().sum();
         let room = ((width - 2.0 * PAD - total - 6.0 * (SHELVES.len() - 1) as f32) / SHELVES.len() as f32).clamp(10.0, 30.0);
         let edge = ((y - 14.0) / (TOP - 6.0)).clamp(0.0, 1.0) * ((bottom + 6.0 - y) / 24.0).clamp(0.0, 1.0);
-        let here = if self.motion.still { 1.0 } else { settle((self.tab_age - 0.05) / 0.4) };
+        let here = if self.motion.still { 1.0 } else { settle((self.tab_age - 0.02) / 0.28) };
         self.motion.moving |= here < 1.0;
         self.veil = edge * here;
         let mut x = PAD;

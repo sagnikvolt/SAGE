@@ -62,9 +62,8 @@ float4 soften(float4 pos : SV_Position) : SV_Target {
     return float4(sum / total, 1) * alpha;
 }
 
-float noise(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
-
-float4 ambient(float4 pos : SV_Position) : SV_Target {
+// The light behind everything, made from the glow. It is so soft that a small picture of it is enough.
+float4 mist(float4 pos : SV_Position) : SV_Target {
     float2 t = pos.xy / box.zw;
     float2 texel = float2(1 / 32.0, 1 / 18.0) * 0.75;
     float3 c = 0;
@@ -74,8 +73,14 @@ float4 ambient(float4 pos : SV_Position) : SV_Target {
     c = sqrt(max(c * 0.25, 0));
     float grey = dot(c, float3(0.3, 0.59, 0.11));
     c = max(lerp(grey, c, 1.25), 0) / (0.55 + grey);          // bright and dark wallpapers glow about the same
-    c = ring.rgb + c * lerp(0.22, 0.12, smoothstep(0.1, 1, t.y));
-    return float4(c + (noise(pos.xy) - 0.5) / 255, 1);
+    return float4(ring.rgb + c * lerp(0.22, 0.12, smoothstep(0.1, 1, t.y)), 1);
+}
+
+float noise(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
+
+// The same over the whole window. The noise hides the steps between its dark colours.
+float4 ambient(float4 pos : SV_Position) : SV_Target {
+    return float4(image.SampleLevel(smooth, pos.xy / box.zw, 0).rgb + (noise(pos.xy) - 0.5) / 255, 1);
 }
 
 // The app's sign while a wallpaper is prepared: hills under northern lights, in that wallpaper's colour.

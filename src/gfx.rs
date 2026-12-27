@@ -41,6 +41,9 @@ impl Drop for Surface {
 /// The name of the graphics card that is used, for the log.
 pub static CARD: Mutex<String> = Mutex::new(String::new());
 
+/// Whether something in the window moves right now. `prepare_scenes` then waits a little, as it would make that jerky.
+pub static MOVING: AtomicBool = AtomicBool::new(false);
+
 /// Which scenes `prepare_scenes` has finished.
 pub type Ready = Arc<[AtomicBool; SCENES.len()]>;
 
@@ -95,6 +98,12 @@ pub fn prepare_scenes(order: Vec<usize>) -> Ready {
             loop {
                 let Some(&scene) = order.get(next.fetch_add(1, Relaxed)) else { break };
                 let done = &ready[scene];
+                for _ in 0..60 {
+                    if !MOVING.load(Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
                 if let Some((gpu, target, strips, shown)) = &device {
                     // The driver compiles a scene again after showing it about ten times, so it is shown here, where
                     // nobody sees or waits for it. One row of pixels is enough for that.
@@ -114,7 +123,7 @@ pub fn prepare_scenes(order: Vec<usize>) -> Ready {
 }
 
 pub struct WindowLook {
-    shaders: [ID3D11PixelShader; 4],
+    shaders: [ID3D11PixelShader; 5],
     constants: ID3D11Buffer,
     pub strips: ID3D11RasterizerState,
 }
@@ -124,6 +133,7 @@ pub struct WindowLook {
 pub enum Look {
     Panel,
     Soften,
+    Mist,
     Ambient,
     Emblem,
 }
@@ -532,6 +542,7 @@ impl Gpu {
                 shaders: [
                     shader(include_bytes!(concat!(env!("OUT_DIR"), "/panel.cso")))?,
                     shader(include_bytes!(concat!(env!("OUT_DIR"), "/soften.cso")))?,
+                    shader(include_bytes!(concat!(env!("OUT_DIR"), "/mist.cso")))?,
                     shader(include_bytes!(concat!(env!("OUT_DIR"), "/ambient.cso")))?,
                     shader(include_bytes!(concat!(env!("OUT_DIR"), "/emblem.cso")))?,
                 ],
@@ -773,9 +784,14 @@ impl Renderer {
     }
 
     /// How many pictures a second to draw of the `chosen` ones. Draws more simply if this PC cannot keep up.
-    pub fn keep_up(&mut self, chosen: u32) -> Result<u32> {
+    /// `window`: the app's window is in use, which goes first on a card that has much to do.
+    pub fn keep_up(&mut self, chosen: u32, window: bool) -> Result<u32> {
         let now = Pace { fps: self.pace.fps.min(chosen), ..self.pace };
-        let Some(seconds) = self.timer.picture().filter(|_| !self.lively()) else { return Ok(now.fps) };
+        let seconds = self.timer.picture().filter(|_| !self.lively());
+        if window && seconds.is_some_and(|s| s > 0.02) {
+            return Ok(now.fps.min(10));
+        }
+        let Some(seconds) = seconds else { return Ok(now.fps) };
         // Every monitor gets a picture of its own
         let shown = self.surfaces.iter().filter(|s| s.visible).count().max(1) as f32;
         let next = now.better(Pace { quality: self.quality, fps: chosen }, seconds * shown);
@@ -1579,7 +1595,7 @@ fn keeps_up_on_the_desktop() -> Result<()> {
         let (mut last, mut times, mut fps) = (start, Vec::new(), chosen);
         while start.elapsed().as_secs_f32() < 7.0 {
             r.update_visibility(true);
-            fps = r.keep_up(chosen)?;
+            fps = r.keep_up(chosen, false)?;
             let now = std::time::Instant::now();
             r.draw(&settings, 28.0 + (now - start).as_secs_f32(), (now - last).as_secs_f32(), true)?;
             times.push((now - last).as_secs_f32() * 1000.0);

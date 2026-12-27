@@ -54,6 +54,11 @@ pub(super) struct Dock {
 }
 
 impl Dock {
+    #[cfg(test)]
+    pub fn settings_open(&self) -> bool {
+        self.open == Some(Item::Settings)
+    }
+
     /// Returns whether something was open.
     pub fn close(&mut self) -> bool {
         self.open.take().is_some()
@@ -274,10 +279,13 @@ impl App {
         let more: f32 = sizes.iter().map(|s| s * SWELL).sum();
 
         // It glides to its new width when the page changes
-        let (wide, _) = self.motion.bounce(key("dock wide", 0), rest, 17.0, 0.92);
+        let (wide, _) = self.motion.bounce(key("dock wide", 0), rest, 26.0, 0.95);
+        let goal_wide = rest + more + 20.0;
         let wide = wide + more + 20.0;
         let area = rect((width - wide) / 2.0, top, wide, HIGH);
-        self.dock.area = area;
+        // Clicks count where it is and also where it is going, as a quick hand is there before it
+        let goal_area = rect((width - goal_wide) / 2.0, top, goal_wide, HIGH);
+        self.dock.area = D2D_RECT_F { left: area.left.min(goal_area.left), right: area.right.max(goal_area.right), ..area };
         self.fill(rect(area.left, area.top + 4.0, wide, HIGH), 24.0, 0x000000, 0.16);
         self.fill(area, 22.0, blend(PANEL, self.accent, 0.07), 0.99);
         self.outline(grow(area, -0.5), 21.5, 1.0, 0xFFFFFF, 0.13);
@@ -289,6 +297,7 @@ impl App {
         // The pages keep to the left end and the settings to the right end while it does
         let last = items.len() - 1;
         let right = area.right - 10.0 - each - sizes[last] * SWELL;
+        let on_way = goal_area.right - area.right;
         let mut x = area.left + 10.0;
         let (mut hint, mut anchor) = (None, None);
 
@@ -316,7 +325,7 @@ impl App {
                 x = right - space;
             }
             // What belongs to the page comes in one after another
-            let here = if self.motion.still { 1.0 } else { settle((if own { self.tab_age - 0.08 } else { self.wall - 0.1 } - i as f32 * 0.03) / 0.4) };
+            let here = if self.motion.still { 1.0 } else { settle((if own { self.tab_age - 0.03 } else { self.wall - 0.1 } - i as f32 * 0.018) / 0.28) };
             self.motion.moving |= here < 1.0;
             self.veil = here;
             if space > 0.0 {
@@ -330,7 +339,8 @@ impl App {
                 let room = D2D_RECT_F { left: area.left, top: top - 60.0, right: right - SPACE / 2.0, bottom: area.bottom };
                 unsafe { self.dc.PushAxisAlignedClip(&room, D2D1_ANTIALIAS_MODE_ALIASED) };
             }
-            let hovered = self.dock_tile(item, tile, middle, sizes[i], (1.0 - here) * 16.0);
+            let feels = if i == last { D2D_RECT_F { left: tile.left + on_way.min(0.0), right: tile.right + on_way.max(0.0), ..tile } } else if own { D2D_RECT_F { right: tile.right.min(right), ..tile } } else { tile }; // not where it is hidden
+            let hovered = self.dock_tile(item, tile, feels, middle, sizes[i], (1.0 - here) * 16.0);
             if own {
                 unsafe { self.dc.PopAxisAlignedClip() };
             }
@@ -360,12 +370,12 @@ impl App {
     }
 
     /// One icon with its badge and name. Returns how clearly its hint can be seen.
-    fn dock_tile(&mut self, item: Item, tile: D2D_RECT_F, middle: f32, size: f32, low: f32) -> f32 {
+    fn dock_tile(&mut self, item: Item, tile: D2D_RECT_F, feels: D2D_RECT_F, middle: f32, size: f32, low: f32) -> f32 {
         let part = item as usize;
         let (picture, name, _) = self.dock_words(item);
         let badge = self.dock_badge(item);
         let can = self.dock_can(item);
-        let response = self.widget(tile);
+        let response = self.widget(feels);
         let hover = self.motion.ease(key("dock over", part), (response.hover || response.focus) as u8 as f32, 16.0);
         let hint = self.motion.ease(key("dock hint", part), (response.hover || response.focus) as u8 as f32, if response.hover || response.focus { 6.5 } else { 22.0 });
         let (press, _) = self.motion.bounce(key("dock down", part), response.down as u8 as f32, 30.0, 0.5);

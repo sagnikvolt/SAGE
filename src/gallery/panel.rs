@@ -156,7 +156,7 @@ impl App {
     /// Laid out like a video editor: the widgets and what can be set at the left, the screen at the top right, and
     /// the looks in a row below. Returns where the cards begin.
     pub(super) fn widget_page(&mut self, bench: &Bench, page: f32, unit: f32, fold: f32) -> f32 {
-        let arrived = if self.motion.still { 1.0 } else { settle(((self.tab_age - 0.09) / 0.45).max(0.0)) };
+        let arrived = if self.motion.still { 1.0 } else { settle(((self.tab_age - 0.04) / 0.3).max(0.0)) };
         self.picked_age += self.motion.dt;
         let screen = bench.screen;
 
@@ -225,7 +225,7 @@ impl App {
         self.outline(mark, 9.0, 1.4, self.accent, 0.85);
         for kind in GROUPS.iter().flat_map(|g| g.1.iter().copied()) {
             // One after another
-            let late = if self.motion.still { 1.0 } else { settle(((self.tab_age - 0.10 - kind as f32 * 0.02) / 0.45).max(0.0)) };
+            let late = if self.motion.still { 1.0 } else { settle(((self.tab_age - 0.04 - kind as f32 * 0.01) / 0.3).max(0.0)) };
             self.motion.moving |= late < 1.0;
             let r = place(kind);
             self.veil = late;

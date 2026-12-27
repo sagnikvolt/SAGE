@@ -4,7 +4,7 @@ use crate::widgets::{self, show::{Lens, Show}, Want};
 use crate::{clock, gfx::{prepare_scenes, Gpu, Panel, Ready, WindowLook}, shell, shell::animations, update, Settings, FPS, QUALITY, SCENES};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
@@ -49,6 +49,33 @@ const TOP: f32 = 52.0;
 /// While something moves the window follows the screen; the wallpapers in it need no more than this.
 const SCENE_SECONDS: f32 = 1.0 / 30.0;
 
+/// What the wallpaper says about itself, and what else is read again from time to time.
+struct Answer {
+    /// Everything, the bars, the places, the widgets, the upper scenes. 0 is no answer.
+    said: [isize; 5],
+    /// More about each kind of widget, if that changed.
+    kinds: Vec<isize>,
+    known: update::Known,
+    autostart: bool,
+}
+
+impl Answer {
+    /// `more`: what is known here about the widgets.
+    fn get(engine: Option<isize>, more: isize) -> Self {
+        crate::desk::refresh();
+        let ask = |what: usize| {
+            let mut reply = 0usize;
+            if let Some(hwnd) = engine {
+                unsafe { SendMessageTimeoutW(HWND(hwnd as *mut _), shell::WM_QUERY, WPARAM(what), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut reply)) };
+            }
+            reply as isize
+        };
+        let said = [0, 1, 2, 3, 4].map(ask);
+        let kinds = if said[3] != 0 && said[3] != more { (0..widgets::ALL).map(|kind| ask(shell::ASK_KIND + kind)).collect() } else { Vec::new() };
+        Answer { said, kinds, known: update::Known::load(), autostart: shell::autostart() }
+    }
+}
+
 /// How hard the graphics card works on the wallpapers in this window. If they are too much for it they move less often,
 /// so that the window itself stays quick.
 struct Effort {
@@ -58,6 +85,11 @@ struct Effort {
     slower: f32,
     /// Whether the large view has fewer pixels.
     small: bool,
+    /// About how long a frame takes while something moves, in seconds.
+    frame: f32,
+    /// Not back to more before this time, and how much longer it takes at the next attempt.
+    until: f32,
+    patience: f32,
 }
 
 impl Effort {
@@ -67,13 +99,19 @@ impl Effort {
             return;
         }
         self.since = wall;
-        match self.timer.take(seconds) {
-            Some(busy) if busy > 0.5 => {
-                self.slower = (self.slower * if busy > 1.0 { 4.0 } else { 2.0 }).min(32.0);
-                self.small |= self.slower > 2.0;
-            }
-            Some(busy) if busy < 0.15 => self.slower = (self.slower / 2.0).max(1.0),
-            _ => {}
+        let busy = self.timer.take(seconds).unwrap_or(0.0);
+        #[cfg(test)]
+        if std::env::var_os("SAGE_TELL").is_some() {
+            println!("{wall:.1} s: busy {busy:.2}, frame {:.1} ms, {} times", self.frame * 1000.0, self.slower);
+        }
+        let late = self.frame > 0.023; // fewer than about 45 a second
+        if busy > 0.9 || late && (busy > 0.5 || self.slower < 4.0) {
+            self.slower = (self.slower * if busy > 1.0 { 4.0 } else { 2.0 }).min(32.0);
+            self.small |= self.slower > 2.0;
+            self.until = wall + self.patience;
+            self.patience = (self.patience * 2.0).min(60.0);
+        } else if busy < 0.15 && !late && wall > self.until {
+            self.slower = (self.slower / 2.0).max(1.0);
         }
     }
 
@@ -343,6 +381,9 @@ struct App {
     growing: Option<Growing>,
     glow: Surface,
     glowed: Option<f32>,
+    /// The glow as it is shown behind everything, and whether it is up to date.
+    mist: Surface,
+    misty: bool,
     effort: Effort,
     panels: Vec<frame::Piece>, // what this frame shows, from back to front
     on_top: Option<frame::Piece>,
@@ -422,6 +463,7 @@ struct App {
     autostart: bool,
     starting: Option<Instant>,
     next_query: Instant,
+    answer: Option<Receiver<Answer>>,
     clock: f32,
     wall: f32,
     filmed: bool, // by a test: every frame is as long, and none waits for the screen
@@ -450,7 +492,7 @@ impl App {
             let dc = D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); // the background moves
             let desc = DXGI_SWAP_CHAIN_DESC1 { Flags: WAITABLE.0 as u32, ..swap_chain_desc() };
-            let effort = Effort { timer: crate::usage::GpuTimer::new(&gpu.device), since: 0.0, slower: 1.0, small: false };
+            let effort = Effort { timer: crate::usage::GpuTimer::new(&gpu.device), since: 0.0, slower: 1.0, small: false, frame: 0.0, until: 0.0, patience: 4.0 };
             let swap: IDXGISwapChain2 = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?.cast()?;
             swap.SetMaximumFrameLatency(1)?;
 
@@ -463,6 +505,8 @@ impl App {
                 brush: dc.CreateSolidColorBrush(&color(TEXT, 1.0), None)?,
                 fonts: Fonts::new()?,
                 glow: surface(&gpu, frame::GLOW, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
+                mist: surface(&gpu, frame::MIST, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
+                misty: false,
                 vsync: swap.GetFrameLatencyWaitableObject(),
                 gpu, dc, swap, thumbs,
                 drawn: [None; SCENES.len()],
@@ -534,6 +578,7 @@ impl App {
                 autostart: shell::autostart(),
                 starting: None,
                 next_query: Instant::now(),
+                answer: None,
                 clock: 28.0,
                 wall: 0.0,
                 filmed: false,
@@ -545,7 +590,10 @@ impl App {
             if app.engine().is_none() {
                 app.start();
             }
-            app.query();
+            if !cfg!(test) {
+                let engine = app.engine().map(|h| h.0 as isize);
+                app.hear(Answer::get(engine, app.settings.pack_more()));
+            }
             (app.scene, app.before, app.accent) = (app.settings.scene, app.settings.scene, frame::accent(app.settings.scene));
             Ok(app)
         }
@@ -625,46 +673,50 @@ impl App {
         self.starting = Some(Instant::now());
     }
 
+    /// Asks the wallpaper how things are, on another thread: it may be busy drawing, and clicks must not wait for that.
     fn query(&mut self) {
         self.next_query = Instant::now() + Duration::from_millis(250);
         if cfg!(test) {
             return;
         }
-        if self.news.looking.is_none() {
-            self.news.known = update::Known::load(); // the wallpaper looks as well
-        }
-        crate::desk::refresh();
-        let engine = self.engine();
-        let ask = |what: usize| {
-            let mut reply = 0usize;
-            if let Some(hwnd) = engine {
-                unsafe { SendMessageTimeoutW(hwnd, shell::WM_QUERY, WPARAM(what), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut reply)) };
+        if let Some(answer) = &self.answer {
+            match answer.try_recv() {
+                Ok(answer) => {
+                    self.answer = None;
+                    self.hear(answer);
+                }
+                Err(TryRecvError::Empty) => self.next_query = Instant::now() + Duration::from_millis(15),
+                Err(TryRecvError::Disconnected) => self.answer = None,
             }
-            reply as isize
-        };
-        let reply = ask(0);
+            return;
+        }
+        let (send, receive) = channel();
+        let (engine, more) = (self.engine().map(|h| h.0 as isize), self.settings.pack_more());
+        std::thread::spawn(move || send.send(Answer::get(engine, more)));
+        self.answer = Some(receive);
+        self.next_query = Instant::now() + Duration::from_millis(15);
+    }
+
+    fn hear(&mut self, answer: Answer) {
+        if self.news.looking.is_none() {
+            self.news.known = answer.known; // the wallpaper looks as well
+        }
+        let [reply, bars, spots, _, upper] = answer.said;
         self.running = reply != 0;
         if self.running {
             let old = self.settings;
             let mut new = Settings::unpack(reply);
             (new.bars, new.auto, new.liked, new.more, new.styles, new.tints, new.sizes) = (old.bars, old.auto, old.liked, old.more, old.styles, old.tints, old.sizes);
             (1..widgets::ALL).for_each(|kind| new.spots[kind] = old.spots[kind]);
-            if let bars @ 1.. = ask(1) {
+            if bars >= 1 {
                 new.unpack_bars(bars);
-                new.unpack_upper(ask(4));
+                new.unpack_upper(upper);
             }
-            let spots = ask(2);
             if spots != 0 {
                 new.unpack_spots(spots);
             }
-            let more = ask(3);
-            if more != 0 && more != new.pack_more() {
-                for kind in 0..widgets::ALL {
-                    let v = ask(shell::ASK_KIND + kind);
-                    if v != 0 {
-                        new.unpack_kind(kind, v);
-                    }
-                }
+            for (kind, &v) in answer.kinds.iter().enumerate().filter(|k| *k.1 != 0) {
+                new.unpack_kind(kind, v);
             }
             self.settings = new;
             self.starting = None;
@@ -673,12 +725,13 @@ impl App {
             crate::desk::change(|d| { d.timer.over(crate::desk::now()); }); // otherwise the wallpaper does it, and says so
         }
         self.starting = self.starting.filter(|t| t.elapsed() < Duration::from_secs(5));
-        self.autostart = shell::autostart();
+        self.autostart = answer.autostart;
     }
 
     /// Hands a change to the wallpaper, or saves it for later if that is switched off. The window shows it at once.
     fn change(&mut self, id: u32) {
         self.remember(id);
+        self.answer = None; // it may be from before this change
         match self.engine() {
             Some(hwnd) => {
                 unsafe {
@@ -950,7 +1003,7 @@ impl App {
         if self.mover.is_some() || self.motion.moving || self.last_input.elapsed() < Duration::from_millis(900) {
             0
         } else if unsafe { GetForegroundWindow() } == self.hwnd {
-            left(if self.tab == Tab::Widgets { 16 } else { 33 }) // widgets are small, and are looked at closely
+            left(if self.effort.slower > 1.0 { (33.0 * self.effort.slower).min(130.0) as u32 } else if self.tab == Tab::Widgets { 16 } else { 33 }) // widgets are small, and are looked at closely
         } else {
             left(250)
         }

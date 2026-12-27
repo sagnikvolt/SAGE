@@ -177,6 +177,10 @@ pub fn main_monitor() -> Option<(RECT, RECT)> {
 }
 
 /// Samples a grid of points: is the desktop the topmost thing at any of them?
+pub fn gallery_in_use() -> bool {
+    unsafe { FindWindowW(GALLERY_CLASS, None).is_ok_and(|w| w == GetForegroundWindow()) }
+}
+
 pub fn desktop_visible(m: &RECT) -> bool {
     const COLS: i32 = 12;
     const ROWS: i32 = 8;
