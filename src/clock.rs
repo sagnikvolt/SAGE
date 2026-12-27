@@ -8,6 +8,7 @@ use windows::Win32::Globalization::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
+
 pub const STYLES: [&str; 15] = [
     "Nordic", "Stack", "Horizon", "Words", "Orbit", "Tide", "Frost", "Glade", "Neon", "Haiku", "Pixel", "Comic",
     "Compass", "Dusk", "Lantern",
@@ -26,16 +27,22 @@ const MATCH: [usize; crate::SCENES.len()] = [
     14,
     10, // Blockbound
     8, // Midnight Pursuit
+    #[cfg(extras)]
+    9, // Crowfall
 ];
 /// `Settings::clock`: 0 is off, 1 follows the scene, and from 2 on it is a fixed style.
 pub const CHOICES: usize = STYLES.len() + 2;
-pub const PLACES: [&str; 4] = ["Auto", "Left", "Center", "Right"];
+/// Where the clock goes unless it was dragged: its own place in the scene, left, center or right.
+pub const PLACES: usize = 4;
+/// Where the user dragged the clock to: its middle, in ten-thousandths of the screen.
+pub type Spot = (u16, u16);
+pub const SPOT_MAX: u16 = 10_000;
 pub const SIZES: [(&str, f32); 3] = [("Small", 0.75), ("Medium", 1.0), ("Large", 1.3)];
 
 pub fn choice_name(i: usize) -> &'static str {
     match i {
         0 => "No clock",
-        1 => "Match scene",
+        1 => "Match wallpaper",
         _ => STYLES[i - 2],
     }
 }
@@ -61,6 +68,16 @@ struct Look {
 
 const fn look(ink: u32, accent: u32, second: u32, halo: u32, halo_strength: f32, center: (f32, f32)) -> Look {
     Look { ink, accent, second, halo, halo_strength, center }
+}
+
+/// The calm part of a scene.
+pub fn calm(scene: usize) -> (f32, f32) {
+    LOOKS[scene].center
+}
+
+/// The colour that goes with a scene.
+pub fn accent(scene: usize) -> u32 {
+    LOOKS[scene].accent
 }
 
 const LOOKS: [Look; crate::SCENES.len()] = [
@@ -91,6 +108,8 @@ const LOOKS: [Look; crate::SCENES.len()] = [
     look(0xFFF4C0, 0xA5E8CD, 0xA6C9FE, 0x08112B, 1.0, (0.61, 0.13)), // Moonlit Forest
     look(0xFFFFEF, 0xFFD15B, 0xBAFFDA, 0x142747, 1.0, (0.18, 0.16)), // Blockbound
     look(0xECFAFF, 0xFF4671, 0x4EEAFF, 0x06091D, 1.0, (0.17, 0.15)), // Midnight Pursuit
+    #[cfg(extras)]
+    look(0xFFE8CF, 0xFF7766, 0xFFCA80, 0x200D25, 1.0, (0.47, 0.13)), // Crowfall
 ];
 
 // ---- drawing ----
@@ -102,31 +121,104 @@ pub struct Image {
     pub px: Vec<[u8; 4]>,
 }
 
+/// Left, top, right and bottom.
+pub type Area = [i32; 4];
+
+impl Image {
+    /// Puts a blurred copy of the picture behind it, nowhere more solid than `most`.
+    fn halo(&mut self, rgb: u32, radius: f32, strength: f32, most: f32) {
+        let (w, h) = (self.w, self.h);
+        let mut a: Vec<f32> = self.px.iter().map(|p| p[3] as f32 / 255.0).collect();
+        let r = ((radius / 2.0).round() as usize).max(1);
+        for _ in 0..3 {
+            blur(&mut a, w, h, r, true);
+            blur(&mut a, w, h, r, false);
+        }
+        for (p, a) in self.px.iter_mut().zip(a) {
+            let under = (a * strength).min(most) * (1.0 - p[3] as f32 / 255.0);
+            for (i, shift) in [0, 8, 16].into_iter().enumerate() {
+                p[i] = (p[i] as f32 + (rgb >> shift & 255) as f32 * under).min(255.0) as u8;
+            }
+            p[3] = (p[3] as f32 + 255.0 * under).min(255.0) as u8;
+        }
+    }
+
+    /// The part that can be seen; around it the picture is empty, or nearly.
+    pub fn visible(&self) -> Area {
+        let mut area = [self.w as i32, self.h as i32, 0, 0];
+        for (i, _) in self.px.iter().enumerate().filter(|(_, p)| p[3] > 40) {
+            let (x, y) = ((i % self.w) as i32, (i / self.w) as i32);
+            area = [area[0].min(x), area[1].min(y), area[2].max(x + 1), area[3].max(y + 1)];
+        }
+        if area[0] < area[2] { area } else { [0, 0, self.w as i32, self.h as i32] }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Paint {
-    top: u32,
-    bottom: u32,
-    alpha: f32,
+    pub top: u32,
+    pub bottom: u32,
+    pub alpha: f32,
 }
 
 pub fn solid(rgb: u32) -> Paint {
     Paint { top: rgb, bottom: rgb, alpha: 1.0 }
 }
 
-fn faded(rgb: u32, alpha: f32) -> Paint {
+pub fn faded(rgb: u32, alpha: f32) -> Paint {
     Paint { top: rgb, bottom: rgb, alpha }
 }
 
+#[derive(Clone, Copy)]
 pub struct Font {
-    face: PCWSTR,
-    size: f32,
-    weight: i32,
-    italic: bool,
+    pub face: PCWSTR,
+    pub size: f32,
+    pub weight: i32,
+    pub italic: bool,
     pub tracking: f32,
 }
 
 pub fn font(face: PCWSTR, size: f32, weight: i32) -> Font {
     Font { face, size, weight, italic: false, tracking: 0.0 }
+}
+
+/// How wide a line of text is, in 1080p pixels.
+pub fn width(s: &str, f: &Font) -> f32 {
+    const K: f32 = 4.0; // measured larger, as sizes are whole pixels
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let handle = CreateFontIndirectW(&f.windows(K));
+        let old = SelectObject(dc, handle);
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(dc, &wide, &mut size);
+        SelectObject(dc, old);
+        let _ = DeleteObject(handle);
+        let _ = DeleteDC(dc);
+        size.cx as f32 / K + f.tracking * wide.len().saturating_sub(1) as f32
+    }
+}
+
+/// The font, smaller if this text would be wider than `most`. Dates can be long in some languages.
+pub fn fit(s: &str, f: Font, most: f32) -> Font {
+    let k = (most / width(s, &f).max(1.0)).min(1.0);
+    Font { size: f.size * k, tracking: f.tracking * k, ..f }
+}
+
+impl Font {
+    fn windows(&self, k: f32) -> LOGFONTW {
+        let mut lf = LOGFONTW {
+            lfHeight: -(self.size * k).round() as i32,
+            lfWeight: self.weight,
+            lfItalic: self.italic as u8,
+            lfCharSet: DEFAULT_CHARSET,
+            lfQuality: ANTIALIASED_QUALITY,
+            ..Default::default()
+        };
+        let face = unsafe { self.face.as_wide() };
+        lf.lfFaceName[..face.len()].copy_from_slice(face);
+        lf
+    }
 }
 
 /// Text is drawn by GDI at this many times the size and averaged down, for smooth edges.
@@ -194,29 +286,29 @@ impl Canvas {
 
     /// Draws one line of text centred on x, standing on a baseline.
     pub fn text(&mut self, s: &str, f: &Font, x: f32, baseline: f32, paint: Paint) {
+        self.text_at(s, f, x, baseline, paint, 0.5);
+    }
+
+    /// The same, with x at the start of the line (`anchor` 0), its end (1) or in between.
+    pub fn text_at(&mut self, s: &str, f: &Font, x: f32, baseline: f32, paint: Paint, anchor: f32) {
         let k = self.unit * SS as f32;
         let wide: Vec<u16> = s.encode_utf16().collect();
         let (w, h) = (self.image.w, self.image.h);
         unsafe {
-            let mut lf = LOGFONTW {
-                lfHeight: -(f.size * k).round() as i32,
-                lfWeight: f.weight,
-                lfItalic: f.italic as u8,
-                lfCharSet: DEFAULT_CHARSET,
-                lfQuality: ANTIALIASED_QUALITY,
-                ..Default::default()
-            };
-            let face = f.face.as_wide();
-            lf.lfFaceName[..face.len()].copy_from_slice(face);
-            let handle = CreateFontIndirectW(&lf);
+            let handle = CreateFontIndirectW(&f.windows(k));
             let old = SelectObject(self.dc, handle);
             let tracking = (f.tracking * k).round() as i32;
             SetTextCharacterExtra(self.dc, tracking);
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(self.dc, &wide, &mut size);
             let width = size.cx - tracking; // none after the last letter
-            let left = x * k - width as f32 / 2.0;
-            std::ptr::write_bytes(self.bits, 0, w * SS * h * SS);
+            let left = x * k - width as f32 * anchor;
+            // Only the lines and columns that the text can reach
+            let reach = |from: f32, to: f32, most: usize| (from.floor().max(0.0) as usize).min(most)..(to.ceil().max(0.0) as usize).min(most);
+            let rows = reach((baseline - f.size * 1.25) * self.unit - 2.0, (baseline + f.size * 0.5) * self.unit + 2.0, h);
+            let columns = reach((left - f.size * k * 0.3) / SS as f32 - 2.0, (left + width as f32 + f.size * k * 0.3) / SS as f32 + 2.0, w);
+            let first = rows.start * SS * w * SS;
+            std::ptr::write_bytes(self.bits.add(first), 0, rows.len() * SS * w * SS);
             let _ = TextOutW(self.dc, left.round() as i32, (baseline * k).round() as i32, &wide);
             let _ = GdiFlush();
             SelectObject(self.dc, old);
@@ -224,10 +316,10 @@ impl Canvas {
 
             let mask = std::slice::from_raw_parts(self.bits, w * SS * h * SS);
             let (y0, y1) = ((baseline - f.size * 0.72) * self.unit, baseline * self.unit);
-            for y in 0..h {
+            for y in rows {
                 let t = ((y as f32 - y0) / (y1 - y0)).clamp(0.0, 1.0);
                 let rgb = mix(paint.top, paint.bottom, t);
-                for x in 0..w {
+                for x in columns.clone() {
                     let mut sum = 0;
                     for sy in 0..SS {
                         for sx in 0..SS {
@@ -243,10 +335,18 @@ impl Canvas {
     }
 
     /// Fills wherever `distance` (in 1080p pixels, negative inside) says so.
-    fn shape(&mut self, paint: Paint, distance: impl Fn(f32, f32) -> f32) {
-        for y in 0..self.image.h {
+    pub fn shape(&mut self, paint: Paint, distance: impl Fn(f32, f32) -> f32) {
+        self.shape_in([0.0, 0.0, 1e5, 1e5], paint, distance);
+    }
+
+    /// The same for a shape that lies between these left, top, right and bottom edges: quicker.
+    fn shape_in(&mut self, area: [f32; 4], paint: Paint, distance: impl Fn(f32, f32) -> f32) {
+        let at = |v: f32, more: f32, most: usize| ((v * self.unit + more).max(0.0) as usize).min(most);
+        let (w, h) = (self.image.w, self.image.h);
+        let (columns, rows) = (at(area[0], -1.0, w)..at(area[2], 2.0, w), at(area[1], -1.0, h)..at(area[3], 2.0, h));
+        for y in rows {
             let rgb = mix(paint.top, paint.bottom, y as f32 / self.image.h as f32);
-            for x in 0..self.image.w {
+            for x in columns.clone() {
                 let d = distance((x as f32 + 0.5) / self.unit, (y as f32 + 0.5) / self.unit) * self.unit;
                 let a = (0.5 - d).clamp(0.0, 1.0) * paint.alpha;
                 if a > 0.0 {
@@ -257,19 +357,19 @@ impl Canvas {
     }
 
     /// The size of a pixel-art square nearest to `size`, in whole screen pixels so all squares are even.
-    fn cell(&self, size: f32) -> f32 {
+    pub fn cell(&self, size: f32) -> f32 {
         (size * self.unit).round().max(1.0) / self.unit
     }
 
     /// Fills whole squares of a pixel grid centred on `c`. `inside` gets each square's distance from it, in squares.
-    fn squares(&mut self, c: (f32, f32), cell: f32, paint: Paint, inside: impl Fn(f32, f32) -> bool) {
+    pub fn squares(&mut self, c: (f32, f32), cell: f32, paint: Paint, inside: impl Fn(f32, f32) -> bool) {
         self.shape(paint, |x, y| {
             if inside(((x - c.0) / cell).round(), ((y - c.1) / cell).round()) { -1e3 } else { 1e3 }
         });
     }
 
     /// Square digits, five squares high, centred on x.
-    fn digits(&mut self, time: &str, x: f32, top: f32, cell: f32, paint: Paint) {
+    pub fn digits(&mut self, time: &str, x: f32, top: f32, cell: f32, paint: Paint) {
         const DIGITS: [u16; 11] =
             [0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71122, 0o75757, 0o75717, 0o02020];
         let width = |ch: char| if ch == ':' { 2.0 } else { 4.0 } * cell;
@@ -287,21 +387,62 @@ impl Canvas {
         }
     }
 
-    fn disc(&mut self, c: (f32, f32), r: f32, paint: Paint) {
-        self.shape(paint, |x, y| (x - c.0).hypot(y - c.1) - r);
+    /// A plain rectangle, from its top left corner.
+    pub fn block(&mut self, left: f32, top: f32, w: f32, h: f32, paint: Paint) {
+        if w > 0.0 {
+            self.shape_in([left, top, left + w, top + h], paint, |x, y| (left - x).max(x - left - w).max(top - y).max(y - top - h));
+        }
     }
 
-    fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, paint: Paint) {
+    /// A rectangle with round corners, from its top left corner.
+    pub fn plate(&mut self, left: f32, top: f32, w: f32, h: f32, r: f32, paint: Paint) {
+        self.shape_in([left, top, left + w, top + h], paint, |x, y| corners(x, y, left, top, w, h, r));
+    }
+
+    /// Only the outline of a plate; the line lies inside it.
+    pub fn frame(&mut self, left: f32, top: f32, w: f32, h: f32, r: f32, line: f32, paint: Paint) {
+        self.shape_in([left, top, left + w, top + h], paint, |x, y| {
+            let d = corners(x, y, left, top, w, h, r);
+            d.max(-line - d)
+        });
+    }
+
+    /// A filled shape with these corners, in order.
+    pub fn poly(&mut self, points: &[(f32, f32)], paint: Paint) {
+        let edge = |f: fn(f32, f32) -> f32, from: f32, y: bool| points.iter().fold(from, |a, p| f(a, if y { p.1 } else { p.0 }));
+        let area = [edge(f32::min, 1e5, false), edge(f32::min, 1e5, true), edge(f32::max, 0.0, false), edge(f32::max, 0.0, true)];
+        self.shape_in(area, paint, |x, y| {
+            let (mut near, mut inside) = (f32::MAX, false);
+            for (i, &a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                near = near.min((x - a.0 - t * dx).hypot(y - a.1 - t * dy));
+                if (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) / dy * dx {
+                    inside = !inside;
+                }
+            }
+            if inside { -near } else { near }
+        });
+    }
+
+    pub fn disc(&mut self, c: (f32, f32), r: f32, paint: Paint) {
+        self.shape_in([c.0 - r, c.1 - r, c.0 + r, c.1 + r], paint, |x, y| (x - c.0).hypot(y - c.1) - r);
+    }
+
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, paint: Paint) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let len2 = (dx * dx + dy * dy).max(1e-6);
-        self.shape(paint, |x, y| {
+        let r = width / 2.0;
+        let area = [a.0.min(b.0) - r, a.1.min(b.1) - r, a.0.max(b.0) + r, a.1.max(b.1) + r];
+        self.shape_in(area, paint, |x, y| {
             let t = (((x - a.0) * dx + (y - a.1) * dy) / len2).clamp(0.0, 1.0);
             (x - a.0 - t * dx).hypot(y - a.1 - t * dy) - width / 2.0
         });
     }
 
     /// A ring, bright from the top clockwise to `turn` (0 to 1) and faint after it.
-    fn arc(&mut self, c: (f32, f32), r: f32, width: f32, turn: f32, bright: Paint, faint: Paint) {
+    pub fn arc(&mut self, c: (f32, f32), r: f32, width: f32, turn: f32, bright: Paint, faint: Paint) {
         let angle = move |x: f32, y: f32| ((x - c.0).atan2(c.1 - y) / TAU).rem_euclid(1.0);
         let ring = move |x: f32, y: f32| ((x - c.0).hypot(y - c.1) - r).abs() - width / 2.0;
         self.shape(faint, ring);
@@ -309,22 +450,87 @@ impl Canvas {
     }
 
     /// Puts a blurred copy of everything drawn so far behind it.
-    fn halo(&mut self, rgb: u32, radius: f32, strength: f32) {
-        let (w, h) = (self.image.w, self.image.h);
-        let mut a: Vec<f32> = self.image.px.iter().map(|p| p[3] as f32 / 255.0).collect();
-        let r = ((radius * self.unit / 2.0).round() as usize).max(1);
-        for _ in 0..3 {
-            blur(&mut a, w, h, r, true);
-            blur(&mut a, w, h, r, false);
-        }
-        for (p, a) in self.image.px.iter_mut().zip(a) {
-            let under = (a * strength).min(1.0) * (1.0 - p[3] as f32 / 255.0);
-            for (i, shift) in [0, 8, 16].into_iter().enumerate() {
-                p[i] = (p[i] as f32 + (rgb >> shift & 255) as f32 * under).min(255.0) as u8;
+    pub fn halo(&mut self, rgb: u32, radius: f32, strength: f32) {
+        self.image.halo(rgb, radius * self.unit, strength, 1.0);
+    }
+
+    /// Cuts what is on the other canvas, of the same size, out of this one.
+    pub fn cut(&mut self, other: &Canvas) {
+        for (p, o) in self.image.px.iter_mut().zip(&other.image.px) {
+            for v in p {
+                *v = (*v as u32 * (255 - o[3] as u32) / 255) as u8;
             }
-            p[3] = (p[3] as f32 + 255.0 * under).min(255.0) as u8;
         }
     }
+
+    /// Puts what is on the other canvas, of the same size, over this one.
+    pub fn lay(&mut self, other: &Canvas) {
+        for (p, o) in self.image.px.iter_mut().zip(&other.image.px) {
+            for (v, &over) in p.iter_mut().zip(o) {
+                *v = (over as u32 + *v as u32 * (255 - o[3] as u32) / 255).min(255) as u8;
+            }
+        }
+    }
+
+    /// Puts a picture, or a part of it, over this one, with its corner here.
+    pub fn stamp(&mut self, image: &Image, at: (i32, i32), part: [f32; 4], alpha: f32) {
+        for (i, over) in image.px.iter().enumerate().filter(|(_, p)| p[3] > 0) {
+            let (x, y) = (i % image.w, i / image.w);
+            let (u, v) = ((x as f32 + 0.5) / image.w as f32, (y as f32 + 0.5) / image.h as f32);
+            let (x, y) = (x as i32 + at.0, y as i32 + at.1);
+            let inside = x >= 0 && y >= 0 && x < self.image.w as i32 && y < self.image.h as i32;
+            if inside && u >= part[0] && v >= part[1] && u <= part[2] && v <= part[3] {
+                let p = &mut self.image.px[y as usize * self.image.w + x as usize];
+                let rest = 1.0 - over[3] as f32 / 255.0 * alpha;
+                (0..4).for_each(|c| p[c] = (over[c] as f32 * alpha + p[c] as f32 * rest).min(255.0) as u8);
+            }
+        }
+    }
+
+    /// An empty canvas like this one.
+    pub fn another(&self) -> Canvas {
+        let u = self.unit;
+        Canvas::new(self.image.w as f32 / u - 0.01, self.image.h as f32 / u - 0.01, u).expect("as large as one that exists")
+    }
+
+    /// Fills every point as solid as `solid` says there, from 0 to 1.
+    pub fn haze(&mut self, rgb: u32, solid: impl Fn(f32, f32) -> f32) {
+        for y in 0..self.image.h {
+            for x in 0..self.image.w {
+                let a = solid((x as f32 + 0.5) / self.unit, (y as f32 + 0.5) / self.unit).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.blend(x, y, rgb, a);
+                }
+            }
+        }
+    }
+
+    /// Keeps only as much of every point as `keep` says there, from 0 to 1.
+    pub fn mask(&mut self, keep: impl Fn(f32, f32) -> f32) {
+        for (i, p) in self.image.px.iter_mut().enumerate() {
+            if p[3] > 0 {
+                let (x, y) = ((i % self.image.w) as f32 + 0.5, (i / self.image.w) as f32 + 0.5);
+                let k = keep(x / self.unit, y / self.unit).clamp(0.0, 1.0);
+                p.iter_mut().for_each(|v| *v = (*v as f32 * k).round() as u8);
+            }
+        }
+    }
+
+    /// Turns everything upside down, as in water.
+    pub fn mirror(&mut self) {
+        let w = self.image.w;
+        let rows: Vec<[u8; 4]> = self.image.px.chunks_exact(w).rev().flatten().copied().collect();
+        self.image.px = rows;
+    }
+
+    pub fn take(&mut self) -> Image {
+        std::mem::replace(&mut self.image, Image { w: 0, h: 0, px: Vec::new() })
+    }
+}
+
+fn corners(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32, r: f32) -> f32 {
+    let (dx, dy) = ((x - left - w / 2.0).abs() - w / 2.0 + r, (y - top - h / 2.0).abs() - h / 2.0 + r);
+    dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0)) - r
 }
 
 /// One pass of a box blur along rows or columns.
@@ -348,7 +554,7 @@ fn blur(a: &mut [f32], w: usize, h: usize, r: usize, rows: bool) {
     }
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     [0, 8, 16].into_iter().fold(0, |out, shift| {
         let (x, y) = ((a >> shift & 255) as f32, (b >> shift & 255) as f32);
         out | ((x + (y - x) * t).round() as u32) << shift
@@ -357,6 +563,7 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
 
 // ---- telling the time ----
 
+#[derive(Clone, Copy)]
 pub struct Now {
     time: SYSTEMTIME,
     h24: bool,
@@ -368,6 +575,22 @@ impl Now {
         Now { time: unsafe { GetLocalTime() }, h24: s.h24, date: s.date }
     }
 
+    /// For pictures: the same moment every time.
+    #[cfg(test)]
+    pub fn fixed(h24: bool) -> Self {
+        let number = |name: &str, usual: u16| std::env::var(name).map_or(usual, |v| v.parse().unwrap());
+        let (hour, minute) = (number("SAGE_HOUR", 22), number("SAGE_MINUTE", 48));
+        let time = SYSTEMTIME { wYear: 2026, wMonth: 12, wDayOfWeek: 3, wDay: 30, wHour: hour, wMinute: minute, ..Default::default() };
+        Now { time, h24, date: true }
+    }
+
+    /// How much of the hour and of half a day is over, from 0 to 1.
+    pub fn parts(&self) -> [f32; 2] {
+        let t = &self.time;
+        let minute = (t.wMinute as f32 + t.wSecond as f32 / 60.0 + t.wMilliseconds as f32 / 60_000.0) / 60.0;
+        [minute, ((t.wHour % 12) as f32 + minute) / 12.0]
+    }
+
     /// Changes whenever a clock needs drawing again.
     pub fn stamp(&self) -> u32 {
         let t = &self.time;
@@ -376,25 +599,25 @@ impl Now {
             | self.date as u32
     }
 
-    fn minute(&self) -> usize {
+    pub fn minute(&self) -> usize {
         self.time.wMinute as usize
     }
 
-    fn hour(&self) -> usize {
+    pub fn hour(&self) -> usize {
         let h = self.time.wHour as usize;
         if self.h24 { h } else { (h + 11) % 12 + 1 }
     }
 
-    fn hour_text(&self) -> String {
+    pub fn hour_text(&self) -> String {
         if self.h24 { format!("{:02}", self.hour()) } else { self.hour().to_string() }
     }
 
-    fn digits(&self, separator: &str) -> String {
+    pub fn digits(&self, separator: &str) -> String {
         format!("{}{separator}{:02}", self.hour_text(), self.minute())
     }
 
     /// The date in the user's own language, or nothing if it is switched off.
-    fn date(&self, format: PCWSTR) -> String {
+    pub fn date(&self, format: PCWSTR) -> String {
         if !self.date {
             return String::new();
         }
@@ -686,33 +909,23 @@ pub fn render(style: usize, scene: usize, now: &Now, unit: f32) -> Result<Image>
             c
         }
     };
-    let empty = Image { w: 0, h: 0, px: Vec::new() };
-    Ok(std::mem::replace(&mut canvas.image, empty))
+    Ok(canvas.take())
 }
 
 // ---- placing it on the screen ----
 
-/// What the clock looks like depends on this alone; the same key means the same picture.
-pub type Key = (usize, usize, usize, usize, u32);
-
-pub fn key(s: &Settings) -> Key {
-    (s.clock, s.scene, s.clock_place, s.clock_size, Now::get(s).stamp())
+/// A soft shadow, nowhere more solid than `most`, for a clock that the user moved: it can now be in front of anything,
+/// not only a calm part of the scene.
+/// Where the scene is dark already, it does not show.
+pub fn shade(image: &mut Image, scene: usize, unit: f32, most: f32) {
+    let l = &LOOKS[scene];
+    let light = |rgb: u32| (rgb >> 16 & 255) + (rgb >> 8 & 255) + (rgb & 255);
+    let rgb = if light(l.ink) > 384 { mix(l.halo, 0x05060C, 0.65) } else { l.halo };
+    image.halo(rgb, 15.0 * unit, 1.5, most);
 }
 
-/// Draws the clock for a picture of this size, and says where its top left corner goes.
-pub fn place(s: &Settings, size: (u32, u32)) -> Result<Option<(Image, (u32, u32))>> {
-    let Some(style) = style_for(s.clock, s.scene) else { return Ok(None) };
-    let unit = size.0.min(size.1) as f32 / 1080.0 * SIZES[s.clock_size].1;
-    let image = render(style, s.scene, &Now::get(s), unit)?;
-    let (cx, cy) = match s.clock_place {
-        1 => (0.18, 0.30),
-        2 => (0.50, 0.30),
-        3 => (0.82, 0.30),
-        _ => LOOKS[s.scene % LOOKS.len()].center,
-    };
-    let fit = |center: f32, size: usize, room: u32| {
-        ((center * room as f32) as i32 - size as i32 / 2).clamp(0, (room as i32 - size as i32).max(0)) as u32
-    };
-    let at = (fit(cx, image.w, size.0), fit(cy, image.h, size.1));
-    Ok(Some((image, at)))
+/// For `Settings::spots`.
+pub fn spot(center: (f32, f32)) -> Spot {
+    let part = |v: f32| (v.clamp(0.0, 1.0) * SPOT_MAX as f32).round() as u16;
+    (part(center.0), part(center.1))
 }

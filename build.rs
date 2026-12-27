@@ -4,11 +4,13 @@ use windows::core::PCSTR;
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 
 /// konoha.hlsl first: it declares the painting that the later ones use.
-const EXTRAS: [&str; 4] =
-    ["src/quest.hlsl", "src/konoha.hlsl", "src/journey.hlsl", "src/sunny.hlsl"];
+const EXTRAS: [&str; 5] =
+    ["src/quest.hlsl", "src/konoha.hlsl", "src/journey.hlsl", "src/sunny.hlsl", "src/crowfall.hlsl"];
 
 fn main() {
     println!("cargo:rerun-if-changed=src/scenes.hlsl");
+    println!("cargo:rerun-if-changed=src/interface.hlsl");
+    println!("cargo:rerun-if-changed=src/widgets.hlsl");
     println!("cargo:rerun-if-changed=app.manifest");
     let manifest = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("app.manifest");
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
@@ -54,13 +56,18 @@ fn main() {
         ("wander", "ps_4_0"),
         ("sentinel", "ps_4_0"),
         ("skyisles", "ps_4_0"),
-        ("clock", "ps_4_0"),
         ("blockbound", "ps_4_0"),
         ("pursuit", "ps_4_0"),
     ];
     if extras {
-        shaders.extend(["quest", "artwork", "sunny", "journey"].map(|name| (name, "ps_4_0")));
+        shaders.extend(["quest", "artwork", "sunny", "journey", "crowfall"].map(|name| (name, "ps_4_0")));
     }
+    // The app's window has a file of its own.
+    let interface = fs::read("src/interface.hlsl").unwrap();
+    for entry in ["panel", "soften", "ambient", "emblem"] {
+        compile(&interface, &out, entry, "ps_4_0");
+    }
+    compile(&fs::read("src/widgets.hlsl").unwrap(), &out, "sprite", "ps_4_0");
     // One thread each: faster, and the compiler needs far more stack than the main thread has.
     std::thread::scope(|scope| {
         for (entry, target) in shaders {

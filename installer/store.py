@@ -7,9 +7,9 @@ import glob, os, shutil, subprocess
 from PIL import Image
 from program import FULL, HERE, NAME, ROOT, build, version
 
-IDENTITY = "sagnikvolt.SAGE"
-PUBLISHER = "CN=00000000-0000-0000-0000-000000000000"
-PUBLISHER_NAME = "sagnikvolt"
+IDENTITY = "SagnikKumarNath.SAGE-SagnikAdvancedGraphicsEngine"
+PUBLISHER = "CN=586DF1D9-8596-4D6E-AB13-336F36A36935"
+PUBLISHER_NAME = "Sagnik Kumar Nath"
 
 # The Store wants a first number above 0 and a last one of 0: 0.1.0 becomes 1.1.0.0, and 1.2.3 becomes 1.102.3.0
 major, minor, patch = map(int, version.split("."))

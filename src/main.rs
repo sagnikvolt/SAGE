@@ -7,6 +7,8 @@ mod gfx;
 mod name;
 mod shell;
 mod store;
+mod usage;
+mod widgets;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::{fs, path::PathBuf, time::Instant};
@@ -19,7 +21,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // `extras` is set by build.rs when the private scenes are there. They are not in the public code.
-pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 23 } else { 19 }] = [
+pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 24 } else { 19 }] = [
     ("Aurora", include_bytes!(concat!(env!("OUT_DIR"), "/aurora.cso"))),
     ("Silk", include_bytes!(concat!(env!("OUT_DIR"), "/silk.cso"))),
     ("Sunset", include_bytes!(concat!(env!("OUT_DIR"), "/sunset.cso"))),
@@ -47,21 +49,34 @@ pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 23 } else { 19 }] = [
     ("Moonlit Forest", include_bytes!(concat!(env!("OUT_DIR"), "/journey.cso"))),
     ("Blockbound", include_bytes!(concat!(env!("OUT_DIR"), "/blockbound.cso"))),
     ("Midnight Pursuit", include_bytes!(concat!(env!("OUT_DIR"), "/pursuit.cso"))),
+    #[cfg(extras)]
+    ("Crowfall", include_bytes!(concat!(env!("OUT_DIR"), "/crowfall.cso"))),
 ];
 #[cfg(extras)]
 const ART_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/artwork.cso"));
-const ART: [&[u8]; if cfg!(extras) { 3 } else { 0 }] = [
+const ART: [&[u8]; if cfg!(extras) { 4 } else { 0 }] = [
     #[cfg(extras)]
     include_bytes!("../art/voyage.png"),
     #[cfg(extras)]
     include_bytes!("../art/sunset.png"),
     #[cfg(extras)]
     include_bytes!("../art/forest.png"),
+    #[cfg(extras)]
+    include_bytes!("../art/itachi.png"),
 ];
-const FIRST_ART: usize = if cfg!(extras) { 18 } else { SCENES.len() };
+// Gallery positions are stable across upgrades, even for nonadjacent paintings.
+const ART_SCENES: [usize; ART.len()] = [
+    #[cfg(extras)] 18,
+    #[cfg(extras)] 19,
+    #[cfg(extras)] 20,
+    #[cfg(extras)] 23,
+];
 pub const FPS: [u32; 4] = [15, 24, 30, 60];
 /// Render resolution, as a percentage of the screen in each direction.
 pub const QUALITY: [(&str, u32); 3] = [("Low (50%)", 50), ("Medium (75%)", 75), ("Full (100%)", 100)];
+
+/// `Settings::bars` with every scene.
+pub const ALL_BARS: u32 = (1 << SCENES.len()) - 1;
 
 /// How often to look again at whether the desktop can be seen.
 const CHECK_MS: u32 = 500;
@@ -72,6 +87,7 @@ static REBUILD: AtomicBool = AtomicBool::new(false);
 static DISPLAY_ON: AtomicBool = AtomicBool::new(true);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
+#[derive(Clone, Copy)]
 pub struct Settings {
     pub scene: usize,
     pub fps: usize,
@@ -81,9 +97,16 @@ pub struct Settings {
     /// See `clock::CHOICES`.
     pub clock: usize,
     pub clock_place: usize,
+    /// Where the user dragged the clock, the use of the PC and the battery to, in each scene. Goes before `clock_place`.
+    pub spots: [[Option<clock::Spot>; SCENES.len()]; 3],
     pub clock_size: usize,
     pub h24: bool,
     pub date: bool,
+    /// One bit for each scene that shows how much of the computer it uses.
+    pub bars: u32,
+    /// All widgets: the clock, the use of the PC and the battery.
+    pub widgets: bool,
+    pub battery: bool,
 }
 
 /// `sage.ini` or `sage.log`: beside the program, or in the package's data folder.
@@ -94,6 +117,11 @@ fn data_file(extension: &str) -> PathBuf {
         None => exe,
     }
 }
+
+/// In `sage.ini`, before a scene's name: the scenes' numbers can change with an update.
+const SPOT_KEYS: [&str; 3] = ["clock_on_", "usage_at_", "battery_at_"];
+/// Likewise; written for the scenes without the usage bars.
+const BARS_KEY: &str = "usage_on_";
 
 impl Settings {
     fn path() -> PathBuf {
@@ -108,22 +136,42 @@ impl Settings {
             paused: false,
             clock: 1,
             clock_place: 0,
+            spots: [[None; SCENES.len()]; 3],
             clock_size: 1,
             h24: clock::system_h24(),
             date: true,
+            bars: ALL_BARS,
+            widgets: true,
+            battery: true,
         };
         for line in fs::read_to_string(Self::path()).unwrap_or_default().lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
+            if let Some((kind, name)) = SPOT_KEYS.iter().enumerate().find_map(|(i, k)| Some((i, key.strip_prefix(k)?))) {
+                let part = |v: &str| v.trim().parse().ok().filter(|&n| n <= clock::SPOT_MAX);
+                let spot = value.split_once(',').and_then(|(x, y)| Some((part(x)?, part(y)?)));
+                if let Some(i) = SCENES.iter().position(|scene| scene.0 == name) {
+                    s.spots[kind][i] = spot;
+                }
+                continue;
+            }
+            if let Some(name) = key.strip_prefix(BARS_KEY) {
+                if let Some(i) = SCENES.iter().position(|scene| scene.0 == name && value.trim() == "0") {
+                    s.bars &= !(1 << i);
+                }
+                continue;
+            }
             let Ok(n) = value.trim().parse::<usize>() else { continue };
             match key.trim() {
                 "scene" if n < SCENES.len() => s.scene = n,
                 "fps" => s.fps = FPS.iter().position(|&f| f as usize == n).unwrap_or(s.fps),
                 "quality" => s.quality = QUALITY.iter().position(|q| q.1 as usize == n).unwrap_or(s.quality),
                 "clock" if n < clock::CHOICES => s.clock = n,
-                "clock_place" if n < clock::PLACES.len() => s.clock_place = n,
+                "clock_place" if n < clock::PLACES => s.clock_place = n,
                 "clock_size" if n < clock::SIZES.len() => s.clock_size = n,
                 "clock_24h" => s.h24 = n != 0,
                 "clock_date" => s.date = n != 0,
+                "widgets" => s.widgets = n != 0,
+                "battery" => s.battery = n != 0,
                 "pause_on_battery" => s.pause_on_battery = n != 0,
                 _ => {}
             }
@@ -133,10 +181,12 @@ impl Settings {
     /// The name built into the scenes. Only the file holds it: change it there, then restart the program.
     pub fn name() -> String {
         let text = fs::read_to_string(Self::path()).unwrap_or_default();
-        text.lines().find_map(|l| l.strip_prefix("name=")).unwrap_or_default().trim().to_string()
+        text.lines().find_map(|l| l.strip_prefix("name=")).unwrap_or_default().trim().chars().take(100).collect()
     }
     /// Everything in one integer, so that it fits in a window message reply. Never 0.
+    /// Of the dragged clocks it holds only the current scene's.
     fn pack(&self) -> isize {
+        let (x, y) = self.spots[0][self.scene].unwrap_or_default();
         1 | (self.paused as isize) << 1
             | (self.pause_on_battery as isize) << 2
             | (self.fps as isize) << 4
@@ -144,31 +194,71 @@ impl Settings {
             | (self.scene as isize) << 12
             | (self.clock as isize) << 20
             | (self.clock_place as isize) << 25
+            | (self.spots[0][self.scene].is_some() as isize) << 31
+            | (x as isize) << 32
+            | (y as isize) << 46
             | (self.clock_size as isize) << 27
             | (self.h24 as isize) << 29
             | (self.date as isize) << 30
     }
+    /// The rest: which scenes show the usage bars. Never 0.
+    fn pack_bars(&self) -> isize {
+        1 << 32 | self.bars as isize
+    }
+    /// The two other widgets: whether they are shown, and where in the current scene. Never 0.
+    fn pack_spots(&self) -> isize {
+        let mut v = 1 | (self.widgets as isize) << 1 | (self.battery as isize) << 2;
+        for (i, spots) in self.spots[1..].iter().enumerate() {
+            if let Some((x, y)) = spots[self.scene] {
+                v |= 1 << (3 + i) | (x as isize | (y as isize) << 14) << (5 + 28 * i);
+            }
+        }
+        v
+    }
+    pub fn unpack_spots(&mut self, v: isize) {
+        (self.widgets, self.battery) = (v >> 1 & 1 != 0, v >> 2 & 1 != 0);
+        for (i, spots) in self.spots[1..].iter_mut().enumerate() {
+            let at = v >> (5 + 28 * i);
+            spots[self.scene] = (v >> (3 + i) & 1 != 0).then_some(((at & 0x3FFF) as u16, (at >> 14 & 0x3FFF) as u16));
+        }
+    }
+    /// `bars` and what is in `pack_spots` is left for the caller.
     fn unpack(v: isize) -> Self {
+        let scene = (v >> 12 & 255) as usize % SCENES.len();
+        let mut spots = [[None; SCENES.len()]; 3];
+        if v >> 31 & 1 != 0 {
+            spots[0][scene] = Some(((v >> 32 & 0x3FFF) as u16, (v >> 46 & 0x3FFF) as u16));
+        }
         Settings {
             paused: v >> 1 & 1 != 0,
             pause_on_battery: v >> 2 & 1 != 0,
             fps: (v >> 4 & 15) as usize % FPS.len(),
             quality: (v >> 8 & 15) as usize % QUALITY.len(),
-            scene: (v >> 12 & 255) as usize % SCENES.len(),
+            scene,
             clock: (v >> 20 & 31) as usize % clock::CHOICES,
-            clock_place: (v >> 25 & 3) as usize % clock::PLACES.len(),
+            clock_place: (v >> 25 & 3) as usize % clock::PLACES,
+            spots,
             clock_size: (v >> 27 & 3) as usize % clock::SIZES.len(),
             h24: v >> 29 & 1 != 0,
             date: v >> 30 & 1 != 0,
+            bars: ALL_BARS,
+            widgets: true,
+            battery: true,
         }
     }
     fn save(&self) {
+        let spots = SPOT_KEYS.iter().zip(self.spots).flat_map(|(key, spots)| {
+            SCENES.iter().zip(spots).filter_map(move |(s, at)| at.map(|(x, y)| format!("{key}{}={x},{y}\n", s.0)))
+        });
+        let hidden = SCENES.iter().enumerate().filter(|(i, _)| self.bars >> i & 1 == 0).map(|(_, s)| format!("{BARS_KEY}{}=0\n", s.0));
         let text = format!(
             "scene={}\nfps={}\nquality={}\npause_on_battery={}\n\
-             clock={}\nclock_place={}\nclock_size={}\nclock_24h={}\nclock_date={}\n",
+             clock={}\nclock_place={}\nclock_size={}\nclock_24h={}\nclock_date={}\n\
+             widgets={}\nbattery={}\n",
             self.scene, FPS[self.fps], QUALITY[self.quality].1, self.pause_on_battery as u8,
-            self.clock, self.clock_place, self.clock_size, self.h24 as u8, self.date as u8
-        ) + &format!("name={}\n", Self::name());
+            self.clock, self.clock_place, self.clock_size, self.h24 as u8, self.date as u8,
+            self.widgets as u8, self.battery as u8
+        ) + &spots.chain(hidden).collect::<String>() + &format!("name={}\n", Self::name());
         let _ = fs::write(Self::path(), text);
     }
 }
@@ -185,7 +275,12 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             shell::WM_CHANGE => COMMAND.store(wp.0 as u32, Relaxed),
             shell::WM_QUERY => {
                 let settings = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Settings;
-                return LRESULT(if settings.is_null() { 0 } else { (*settings).pack() });
+                return LRESULT(match wp.0 {
+                    _ if settings.is_null() => 0,
+                    1 => (*settings).pack_bars(),
+                    2 => (*settings).pack_spots(),
+                    _ => (*settings).pack(),
+                });
             }
             shell::WM_TRAY if lp.0 as u32 == WM_RBUTTONUP => {
                 let settings = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Settings;
@@ -266,6 +361,7 @@ fn run() -> Result<()> {
         let mut period = 0;
         let mut clock = 0f32; // advances only while drawing, so nothing jumps after a pause
         let mut last_frame = Instant::now();
+        let mut first = true;
         let mut last_check: Option<Instant> = None;
         let mut drawing = false;
         let mut last_error = 0;
@@ -304,19 +400,15 @@ fn run() -> Result<()> {
                 last_check = Some(Instant::now());
                 if renderer.is_none() {
                     // Fails while Explorer is still starting; the next check tries again.
-                    match gfx::Renderer::new(QUALITY[settings.quality].1) {
+                    match gfx::Renderer::new(QUALITY[settings.quality].1, first) {
                         Ok(r) => {
                             renderer = Some(r);
+                            first = false;
                             last_error = 0;
                             redraw = true;
                         }
                         Err(e) => log_once(&e, &mut last_error),
                     }
-                }
-                match renderer.as_mut().map(|r| r.update_clock(&settings)) {
-                    Some(Ok(changed)) => redraw |= changed,
-                    Some(Err(e)) => log_once(&e, &mut last_error),
-                    None => {}
                 }
                 let allowed = !settings.paused
                     && DISPLAY_ON.load(Relaxed)
@@ -332,20 +424,34 @@ fn run() -> Result<()> {
                 if drawing && !was_drawing {
                     last_frame = Instant::now();
                 }
-                let wanted = if drawing { 1000 / FPS[settings.fps] } else { CHECK_MS };
-                if wanted != period {
-                    period = wanted;
-                    set_timer(timer, period)?;
+                if let Some(r) = &mut renderer {
+                    match r.update_widgets(&settings, drawing && was_drawing) {
+                        Ok(changed) => redraw |= changed,
+                        Err(e) => log_once(&e, &mut last_error),
+                    }
                 }
+            } else if let Some(r) = renderer.as_mut().filter(|r| r.busy()) {
+                match r.poll_widgets(&settings) {
+                    Ok(changed) => redraw |= changed,
+                    Err(e) => log_once(&e, &mut last_error),
+                }
+            }
+            // A change of wallpaper or widget runs smoothly, whatever the usual rate is
+            let lively = renderer.as_ref().is_some_and(|r| r.lively());
+            let wanted = if drawing { 1000 / FPS[settings.fps].max(if lively { 60 } else { 0 }) } else { CHECK_MS };
+            if wanted != period {
+                period = wanted;
+                set_timer(timer, period)?;
             }
 
             // `redraw` puts up one frame even while covered, so a reveal never shows a blank or old scene.
             if drawing || redraw {
                 let now = Instant::now();
-                clock = (clock + (now - last_frame).as_secs_f32().min(0.25)) % 14_400.0;
+                let passed = (now - last_frame).as_secs_f32().min(0.25);
+                clock = (clock + passed) % 14_400.0;
                 last_frame = now;
-                if let Some(r) = &renderer {
-                    if let Err(e) = r.draw(settings.scene, clock, redraw) {
+                if let Some(r) = &mut renderer {
+                    if let Err(e) = r.draw(&settings, clock, passed, redraw) {
                         log_once(&e, &mut last_error);
                         // Driver update, GPU reset or Explorer restart: start over.
                         renderer = None;
@@ -397,5 +503,55 @@ mod tests {
         assert!(!Settings::path().exists());
         assert_eq!(FPS[Settings::load().fps], 24);
         assert_eq!(Settings::name(), "");
+    }
+
+    #[test]
+    fn placed_clock_survives_messages() {
+        for spot in [(0, 0), (10_000, 10_000), (1234, 9876)] {
+            let mut s = Settings::load();
+            shell::apply(shell::ID_SCENE + SCENES.len() as u32 - 1, &mut s);
+            shell::apply(shell::spot_id(0, spot), &mut s);
+            let copy = Settings::unpack(s.pack());
+            assert_eq!((copy.spots, copy.scene), (s.spots, SCENES.len() - 1));
+            assert_eq!(copy.spots[0][copy.scene], Some(spot));
+            assert_eq!((copy.clock, copy.clock_place, copy.clock_size, copy.date, copy.fps), (1, 0, 1, true, 1));
+            // Another scene keeps its own place, and a fixed place takes over again
+            shell::apply(shell::ID_SCENE, &mut s);
+            assert_eq!(Settings::unpack(s.pack()).spots[0][0], None);
+            shell::apply(shell::ID_SCENE + SCENES.len() as u32 - 1, &mut s);
+            shell::apply(shell::ID_PLACE + 3, &mut s);
+            assert_eq!((s.spots[0][s.scene], s.clock_place), (None, 3));
+        }
+    }
+
+    #[test]
+    fn bars_are_kept_for_each_scene() {
+        let mut s = Settings::load();
+        assert_eq!(s.bars, ALL_BARS);
+        shell::apply(shell::ID_BARS + 2 | shell::SET_OFF, &mut s);
+        assert_eq!((s.bars, s.pack_bars() as u32), (ALL_BARS & !4, ALL_BARS & !4));
+        shell::apply(shell::ID_BARS + 2, &mut s); // flips it back, as the tray menu does
+        assert_eq!(s.bars, ALL_BARS);
+        shell::apply(shell::ID_ALL_BARS | shell::SET_OFF, &mut s);
+        assert_eq!(s.bars, 0);
+        shell::apply(shell::ID_BARS + SCENES.len() as u32 - 1 | shell::SET_ON, &mut s);
+        assert_eq!(s.bars, 1 << (SCENES.len() - 1));
+    }
+
+    #[test]
+    fn widgets_survive_messages() {
+        let mut s = Settings::load();
+        assert!(s.widgets && s.battery);
+        shell::apply(shell::ID_CHARGE | shell::SET_OFF, &mut s);
+        for (kind, spot) in [(1, (10_000, 0)), (2, (1, 10_000))] {
+            shell::apply(shell::spot_id(kind, spot), &mut s);
+        }
+        let mut copy = Settings::unpack(s.pack());
+        assert_eq!(copy.spots[0], [None; SCENES.len()]);
+        copy.unpack_spots(s.pack_spots());
+        assert_eq!((copy.spots, copy.widgets, copy.battery), (s.spots, true, false));
+        assert_eq!((copy.spots[1][0], copy.spots[2][0]), (Some((10_000, 0)), Some((1, 10_000))));
+        shell::apply(shell::ID_PUT_BACK, &mut s);
+        assert_eq!(s.spots, [[None; SCENES.len()]; 3]);
     }
 }

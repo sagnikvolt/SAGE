@@ -1,9 +1,12 @@
 //! The gallery window: live previews of every scene, plus the settings.
 //! It runs as its own process, so closing it gives back all the memory it used.
-use crate::{clock, gfx::Gpu, shell, Settings, FPS, QUALITY, SCENES};
+use crate::widgets::{self, show::{Lens, Show}, Want};
+use crate::{clock, gfx::{prepare_scenes, Gpu, Panel, Ready, WindowLook}, shell, shell::animations, Settings, FPS, QUALITY, SCENES};
 use std::cell::RefCell;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
-use windows::core::{w, Interface, Result};
+use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -13,27 +16,44 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const THUMB: (u32, u32) = (480, 270);
-const FRAME_MS: u32 = 33;
-const PAD: f32 = 32.0;
-const GAP: f32 = 18.0;
-const HEADER: f32 = 96.0;
-const LABEL: f32 = 38.0;
+#[cfg(test)]
+mod film;
+mod frame;
+mod motion;
+mod mover;
+use motion::{blend, key, light, mix, settle, Motion, Spring};
 
-const BACKGROUND: u32 = 0x101318;
-const PANEL: u32 = 0x181C23;
-const CONTROL: u32 = 0x262C36;
-const CONTROL_HOVER: u32 = 0x323A47;
-const TEXT: u32 = 0xF1F4F8;
-const MUTED: u32 = 0x9BA6B5;
-const ACCENT: u32 = 0x5CE6A8;
-const ON_ACCENT: u32 = 0x06231A;
+const THUMB: (u32, u32) = (400, 225);
+const PAD: f32 = 32.0;
+const GAP: f32 = 20.0;
+const LABEL: f32 = 38.0;
+/// How round buttons are; what lies in them is less so.
+const CONTROL: f32 = 10.0;
+/// The strip with the tabs, by which the window can be moved.
+const TOP: f32 = 52.0;
+/// While something moves the window follows the screen; the wallpapers in it need no more than this.
+const SCENE_SECONDS: f32 = 1.0 / 30.0;
+
+const PANEL: u32 = 0x14171D;
+const TEXT: u32 = 0xF6F8FB;
+const MUTED: u32 = 0xBCC4D0;
+
+/// Pictures in the system's own icon font.
+mod icon {
+    pub const PAUSE: &str = "\u{E769}";
+    pub const PLAY: &str = "\u{E768}";
+    pub const POWER: &str = "\u{E7E8}";
+    pub const MOVE: &str = "\u{E7C2}";
+    pub const WINDOW: [&str; 4] = ["\u{E921}", "\u{E922}", "\u{E8BB}", "\u{E923}"];
+}
 
 fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
     let c = |shift: u32| (rgb >> shift & 255) as f32 / 255.0;
@@ -50,20 +70,128 @@ fn grow(r: D2D_RECT_F, by: f32) -> D2D_RECT_F {
 
 type Point = (f32, f32);
 
+fn swap_chain_desc() -> DXGI_SWAP_CHAIN_DESC1 {
+    DXGI_SWAP_CHAIN_DESC1 {
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        Scaling: DXGI_SCALING_NONE,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+        ..Default::default()
+    }
+}
+
+/// Something a scene can be drawn into, and the same as a picture for the window.
+fn picture(gpu: &Gpu, dc: &ID2D1DeviceContext, size: (u32, u32)) -> Result<(ID3D11RenderTargetView, ID2D1Bitmap1)> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size.0,
+        Height: size.1,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+        ..Default::default()
+    };
+    let (mut texture, mut target) = (None, None);
+    unsafe {
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        let texture = texture.unwrap();
+        gpu.device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        Ok((target.unwrap(), dc.CreateBitmapFromDxgiSurface(&texture.cast::<IDXGISurface>()?, Some(&props))?))
+    }
+}
+
 fn contains(r: &D2D_RECT_F, p: Point) -> bool {
     p.0 >= r.left && p.0 < r.right && p.1 >= r.top && p.1 < r.bottom
 }
 
-struct Thumb {
+/// Something a scene can be drawn into, and then shown as a card or as the large view.
+struct Surface {
     target: ID3D11RenderTargetView,
-    brush: ID2D1BitmapBrush1,
+    view: ID3D11ShaderResourceView,
+}
+
+fn surface(gpu: &Gpu, size: (u32, u32), format: DXGI_FORMAT) -> Result<Surface> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size.0, Height: size.1, MipLevels: 1, ArraySize: 1, Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+        ..Default::default()
+    };
+    let (mut texture, mut target, mut view) = (None, None, None);
+    unsafe {
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        let texture = texture.unwrap();
+        gpu.device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
+        gpu.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
+    }
+    Ok(Surface { target: target.unwrap(), view: view.unwrap() })
+}
+
+/// The large view. A new picture is made in strips over several frames while the last one is shown.
+struct Hero {
+    size: (u32, u32),
+    /// Shown, being made, and the wallpaper before this one.
+    faces: [Surface; 3],
+    scenes: [Option<usize>; 3],
+    /// How many strips are drawn, of how many, and the rows they cover.
+    strip: u32,
+    parts: u32,
+    rows: [f32; 2],
+    time: f32,
+    made: f32,
+}
+
+/// The new wallpaper on its way into the large view: from the card that was clicked, if any.
+struct Growing {
+    from: Option<D2D_RECT_F>,
+    at: Spring,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Card {
+    hover: Spring,
+    press: Spring,
+    tilt: [Spring; 2],
+    chosen: Spring,
+    shown: Spring,
+    light: Point,
+    /// Seconds since it could be seen, and how long it waits for its turn.
+    age: f32,
+    delay: f32,
+}
+
+/// Clocks take a while to draw, so another thread does it and hands them over one by one.
+struct Painter(Receiver<(usize, Option<clock::Image>)>);
+
+impl Painter {
+    fn new(count: usize, paint: impl Fn(usize) -> Option<clock::Image> + Send + 'static) -> Self {
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            // Stops early if nobody wants them any more
+            let _ = (0..count).try_for_each(|i| send.send((i, paint(i))));
+        });
+        Painter(receive)
+    }
 }
 
 /// Clock pictures for the cards, and what they were drawn for.
 #[derive(Default)]
 struct Clocks {
     key: Option<(usize, u32, u32)>,
-    images: Vec<ID2D1Bitmap1>,
+    images: Vec<Option<ID2D1Bitmap1>>,
+    painter: Option<Painter>,
 }
 
 #[derive(Default)]
@@ -78,30 +206,86 @@ struct Input {
 /// What a widget should show, and whether it was just used.
 struct Response {
     hover: bool,
+    down: bool,
     focus: bool,
     clicked: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Scenes,
+    Widgets,
+}
+
+struct Fonts {
+    name: IDWriteTextFormat,
+    label: IDWriteTextFormat,
+    body: IDWriteTextFormat,
+    strong: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    centered: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
+    small_icon: IDWriteTextFormat,
 }
 
 struct App {
     hwnd: HWND,
     gpu: Gpu,
+    look: WindowLook,
     dc: ID2D1DeviceContext,
-    swap: IDXGISwapChain1,
-    thumbs: Vec<Thumb>,
-    clocks: Clocks,
-    clock_tab: bool,
-    hover: [f32; 32], // how far each card has grown
+    swap: IDXGISwapChain2,
+    /// Signalled when the screen can take another picture.
+    vsync: HANDLE,
     brush: ID2D1SolidColorBrush,
-    title: IDWriteTextFormat,
-    body: IDWriteTextFormat,
-    strong: IDWriteTextFormat,
-    centered: IDWriteTextFormat,
+    fonts: Fonts,
+
+    thumbs: Vec<Surface>,
+    drawn: [Option<f32>; SCENES.len()], // when, in seconds of `wall`
+    hero: Option<Hero>,
+    growing: Option<Growing>,
+    glow: Surface,
+    glowed: Option<f32>,
+    panels: Vec<frame::Piece>, // what this frame shows, from back to front
+    on_top: Option<frame::Piece>,
+
+    tab: Tab,
+    tab_age: f32,
+    visible: u32, // the scenes that cards show
+    clocks: Clocks,
+    /// The clock on the large view, and where its middle is and how solid.
+    front: Show,
+    front_at: Option<(Point, f32)>,
+    /// All widgets as they are on the desktop, and where the corner of that picture is and how solid.
+    stage: Show,
+    stage_at: Option<(Point, f32)>,
+    pointed: Option<usize>, // the widget whose switch is under the mouse
+    mover: Option<mover::Mover>,
+    place_clock: bool, // the button for it was just used
+    last_clock: usize, // what to show when the clock is switched on again
+
+    motion: Motion,
+    cards: [Card; 32],
+    accent: u32,
+    scene: usize,         // the one that the window shows
+    before: usize,        // and the one until then
+    /// Whether the first wallpaper is there. Until then the app's sign is in its place.
+    opened: bool,
+    emblem: Option<Panel>,
+    renamed: Spring,      // from the old name to the new one
+    veil: f32,            // how solid text and controls are drawn now
+    origin: Option<D2D_RECT_F>, // the card that was just clicked
 
     input: Input,
+    last_input: Instant,
     widgets: usize, // how many were laid out so far this frame
     clip: Option<D2D_RECT_F>,
     pointer: bool,
-    scroll: f32,
+    solid: Vec<D2D_RECT_F>, // controls in the strip at the top
+    caption: Option<usize>, // the window button under the mouse
+    grid: (usize, usize, usize), // first card, how many, columns
+    reveal: bool,           // the focus moved: bring it into view
+    scroll: Spring,
+    scroll_to: f32,
     max_scroll: f32,
 
     engine: Option<HWND>,
@@ -111,11 +295,24 @@ struct App {
     starting: Option<Instant>,
     next_query: Instant,
     clock: f32,
+    wall: f32,
+    filmed: bool, // by a test: every frame is as long, and none waits for the screen
+    period: f32, // between two frames, about
     last_frame: Instant,
-    drawn_once: bool,
+    ready: Ready,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.vsync);
+        }
+    }
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
+
+const WAITABLE: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
 impl App {
     fn new(hwnd: HWND) -> Result<Self> {
@@ -123,82 +320,80 @@ impl App {
             let gpu = Gpu::new(D3D11_CREATE_DEVICE_BGRA_SUPPORT)?;
             let dxgi: IDXGIDevice = gpu.device.cast()?;
             let dc = D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let desc = DXGI_SWAP_CHAIN_DESC1 {
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
-                Scaling: DXGI_SCALING_NONE,
-                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-                ..Default::default()
-            };
-            let swap = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?;
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); // the background moves
+            let desc = DXGI_SWAP_CHAIN_DESC1 { Flags: WAITABLE.0 as u32, ..swap_chain_desc() };
+            let swap: IDXGISwapChain2 = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?.cast()?;
+            swap.SetMaximumFrameLatency(1)?;
 
-            let mut thumbs = Vec::new();
-            for _ in SCENES {
-                let desc = D3D11_TEXTURE2D_DESC {
-                    Width: THUMB.0,
-                    Height: THUMB.1,
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
-                    ..Default::default()
-                };
-                let (mut texture, mut target) = (None, None);
-                gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
-                let texture = texture.unwrap();
-                gpu.device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
-                let bitmap = dc.CreateBitmapFromDxgiSurface(&texture.cast::<IDXGISurface>()?, None)?;
-                thumbs.push(Thumb { target: target.unwrap(), brush: dc.CreateBitmapBrush(&bitmap, None, None)? });
-            }
-
-            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = |size: f32, weight: DWRITE_FONT_WEIGHT, align: DWRITE_TEXT_ALIGNMENT| -> Result<IDWriteTextFormat> {
-                let f = write.CreateTextFormat(
-                    w!("Segoe UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"),
-                )?;
-                f.SetTextAlignment(align)?;
-                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                Ok(f)
-            };
+            let thumbs = SCENES.iter().map(|_| surface(&gpu, THUMB, DXGI_FORMAT_B8G8R8A8_UNORM)).collect::<Result<Vec<_>>>()?;
+            let settings = Settings::load();
+            let ready = prepare_scenes(settings.scene);
             let mut app = App {
                 hwnd,
+                look: gpu.interface()?,
                 brush: dc.CreateSolidColorBrush(&color(TEXT, 1.0), None)?,
-                title: format(28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
-                body: format(13.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING)?,
-                strong: format(14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
-                centered: format(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER)?,
-                gpu,
-                dc,
-                swap,
-                thumbs,
+                fonts: Fonts::new()?,
+                glow: surface(&gpu, frame::GLOW, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
+                vsync: swap.GetFrameLatencyWaitableObject(),
+                gpu, dc, swap, thumbs,
+                drawn: [None; SCENES.len()],
+                hero: None,
+                growing: None,
+                glowed: None,
+                panels: Vec::new(),
+                on_top: None,
+                tab: Tab::Scenes,
+                tab_age: 0.0,
+                visible: 0,
                 clocks: Clocks::default(),
-                clock_tab: false,
-                hover: [0.0; 32],
+                front: Show::new((1, 1), [0, 0, 1, 1]),
+                front_at: None,
+                stage: Show::new((1, 1), [0, 0, 1, 1]),
+                stage_at: None,
+                pointed: None,
+                mover: None,
+                place_clock: false,
+                last_clock: 1,
+                motion: Motion { still: !animations(), ..Default::default() },
+                cards: [Card::default(); 32],
+                accent: frame::accent(settings.scene),
+                scene: settings.scene,
+                before: settings.scene,
+                opened: false,
+                emblem: None,
+                renamed: Spring::new(1.0),
+                veil: 1.0,
+                origin: None,
                 input: Input::default(),
+                last_input: Instant::now(),
                 widgets: 0,
                 clip: None,
                 pointer: false,
-                scroll: 0.0,
+                solid: Vec::new(),
+                caption: None,
+                grid: (0, 0, 1),
+                reveal: false,
+                scroll: Spring::default(),
+                scroll_to: 0.0,
                 max_scroll: 0.0,
                 engine: None,
-                settings: Settings::load(),
+                settings,
                 running: false,
                 autostart: shell::autostart(),
                 starting: None,
                 next_query: Instant::now(),
                 clock: 28.0,
+                wall: 0.0,
+                filmed: false,
+                period: 1.0 / 60.0,
                 last_frame: Instant::now(),
-                drawn_once: false,
+                ready,
             };
             if app.engine().is_none() {
                 app.start();
             }
+            app.query();
+            (app.scene, app.before, app.accent) = (app.settings.scene, app.settings.scene, frame::accent(app.settings.scene));
             Ok(app)
         }
     }
@@ -207,6 +402,9 @@ impl App {
 
     /// The wallpaper's control window. Remembered, because a search can miss it while windows come and go.
     fn engine(&mut self) -> Option<HWND> {
+        if cfg!(test) {
+            return None; // tests leave the real wallpaper alone
+        }
         unsafe {
             if !self.engine.is_some_and(|h| IsWindow(h).as_bool()) {
                 self.engine = FindWindowW(shell::CONTROL_CLASS, None).ok();
@@ -220,45 +418,73 @@ impl App {
     }
 
     fn start(&mut self) {
+        if cfg!(test) {
+            self.running = true;
+            return;
+        }
         shell::launch(true);
         self.starting = Some(Instant::now());
     }
 
     fn query(&mut self) {
         self.next_query = Instant::now() + Duration::from_millis(250);
-        let mut reply = 0usize;
+        if cfg!(test) {
+            return;
+        }
+        let [mut reply, mut bars, mut spots] = [0usize; 3];
         if let Some(hwnd) = self.engine() {
-            unsafe {
-                SendMessageTimeoutW(hwnd, shell::WM_QUERY, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut reply));
+            for (i, reply) in [&mut reply, &mut bars, &mut spots].into_iter().enumerate() {
+                unsafe {
+                    SendMessageTimeoutW(hwnd, shell::WM_QUERY, WPARAM(i), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(reply));
+                }
             }
         }
         self.running = reply != 0;
         if self.running {
+            let old = self.settings.bars;
             self.settings = Settings::unpack(reply as isize);
+            self.settings.bars = if bars != 0 { bars as u32 } else { old };
+            if spots != 0 {
+                self.settings.unpack_spots(spots as isize);
+            }
             self.starting = None;
         }
         self.starting = self.starting.filter(|t| t.elapsed() < Duration::from_secs(5));
         self.autostart = shell::autostart();
     }
 
-    /// Hands a change to the wallpaper, or saves it for later if that is switched off.
+    /// Hands a change to the wallpaper, or saves it for later if that is switched off. The window shows it at once.
     fn change(&mut self, id: u32) {
         match self.engine() {
-            Some(hwnd) => unsafe {
-                let _ = PostMessageW(hwnd, shell::WM_CHANGE, WPARAM(id as usize), LPARAM(0));
+            Some(hwnd) => {
+                unsafe {
+                    let _ = PostMessageW(hwnd, shell::WM_CHANGE, WPARAM(id as usize), LPARAM(0));
+                }
+                match id {
+                    shell::ID_QUIT => self.running = false,
+                    _ if id & 0xFFFF == shell::ID_AUTOSTART => self.autostart = !self.autostart,
+                    _ => shell::apply(id, &mut self.settings),
+                }
+            }
+            None if cfg!(test) => match id {
+                shell::ID_QUIT => self.running = false,
+                _ if id & 0xFFFF == shell::ID_AUTOSTART => {}
+                _ => shell::apply(id, &mut self.settings),
             },
             None => {
+                self.settings = Settings::load(); // the wallpaper told us about one scene's widgets only
                 shell::apply(id, &mut self.settings);
                 self.settings.save();
+                self.autostart = shell::autostart();
             }
         }
-        self.next_query = Instant::now() + Duration::from_millis(60);
+        self.next_query = Instant::now() + Duration::from_millis(400);
     }
 
     // ---- drawing helpers ----
 
     fn paint(&self, rgb: u32, alpha: f32) -> &ID2D1SolidColorBrush {
-        unsafe { self.brush.SetColor(&color(rgb, alpha)) };
+        unsafe { self.brush.SetColor(&color(rgb, alpha * self.veil)) };
         &self.brush
     }
 
@@ -292,7 +518,7 @@ impl App {
         let focus = self.input.focus == Some(index);
         let clicked = self.input.click.is_some_and(|(down, up)| inside(down) && inside(up))
             || (focus && self.input.activate);
-        Response { hover, focus, clicked }
+        Response { hover, down: hover && self.input.press.is_some_and(inside), focus, clicked }
     }
 
     fn focus_ring(&self, r: D2D_RECT_F, radius: f32, response: &Response) {
@@ -301,33 +527,50 @@ impl App {
         }
     }
 
-    fn button(&mut self, r: D2D_RECT_F, label: &str, primary: bool) -> bool {
+    /// Dark or white, whichever can be read on the accent.
+    fn on_accent(&self) -> u32 {
+        blend(self.accent, 0x05070A, 0.86)
+    }
+
+    fn button(&mut self, r: D2D_RECT_F, label: &str, picture: &str, primary: bool) -> bool {
         let response = self.widget(r);
-        let (back, front) = match (primary, response.hover) {
-            (true, _) => (ACCENT, ON_ACCENT),
-            (false, true) => (CONTROL_HOVER, TEXT),
-            (false, false) => (CONTROL, TEXT),
-        };
-        self.fill(r, 8.0, back, if primary && response.hover { 0.88 } else { 1.0 });
-        self.text(label, &self.centered, r, front);
-        self.focus_ring(r, 8.0, &response);
+        let hover = self.motion.ease(key(label, 1), response.hover as u8 as f32, 16.0);
+        let press = self.motion.ease(key(label, 2), response.down as u8 as f32, 26.0);
+        let first = self.motion.ease(key(label, 3), primary as u8 as f32, 12.0);
+        let shown = grow(r, hover * 0.8 - press * 1.8);
+        let round = CONTROL;
+        self.fill(shown, round, 0xFFFFFF, (0.13 + 0.09 * hover) * (1.0 - first));
+        self.outline(grow(shown, -0.5), round, 1.0, 0xFFFFFF, (0.14 + 0.14 * hover) * (1.0 - first));
+        self.fill(shown, round, blend(self.accent, 0xFFFFFF, 0.25 * hover), first);
+        let front = blend(TEXT, self.on_accent(), first);
+        if picture.is_empty() {
+            self.text(label, &self.fonts.centered, r, front);
+        } else {
+            self.text(picture, &self.fonts.icon, rect(r.left + 14.0, r.top, 16.0, r.bottom - r.top), front);
+            self.text(label, &self.fonts.centered, D2D_RECT_F { left: r.left + 34.0, right: r.right - 14.0, ..r }, front);
+        }
+        self.focus_ring(r, CONTROL, &response);
         response.clicked
     }
 
     /// A row of mutually exclusive choices; returns the one just picked.
     fn segments(&mut self, x: f32, y: f32, width: f32, labels: &[String], current: usize) -> Option<usize> {
         let mut picked = None;
-        self.fill(rect(x, y, width * labels.len() as f32 + 6.0, 34.0), 8.0, CONTROL, 1.0);
+        self.fill(rect(x, y, width * labels.len() as f32 + 6.0, 34.0), CONTROL, 0xFFFFFF, 0.08);
+        // The mark slides to the choice; there may be none
+        let any = self.motion.ease(key(&labels[0], 1), (current < labels.len()) as u8 as f32, 16.0);
+        let goal = if current < labels.len() { current as f32 } else { 0.0 };
+        let at = self.motion.ease(key(&labels[0], 2), goal, 17.0);
+        let stretch = (goal - at).abs().min(1.0) * 5.0;
+        self.fill(grow(rect(x + 3.0 + width * at, y + 3.0, width, 28.0), -stretch * 0.3), CONTROL - 3.0, 0xFFFFFF, 0.17 * any);
         for (i, label) in labels.iter().enumerate() {
             let r = rect(x + 3.0 + width * i as f32, y + 3.0, width, 28.0);
             let response = self.widget(r);
-            if i == current {
-                self.fill(r, 6.0, ACCENT, 1.0);
-            } else if response.hover {
-                self.fill(r, 6.0, CONTROL_HOVER, 1.0);
-            }
-            self.text(label, &self.centered, r, if i == current { ON_ACCENT } else { TEXT });
-            self.focus_ring(r, 6.0, &response);
+            let on = (1.0 - (at - i as f32).abs()).clamp(0.0, 1.0) * any;
+            let hover = self.motion.ease(key(&labels[0], 10 + i), response.hover as u8 as f32, 16.0);
+            self.fill(r, CONTROL - 3.0, 0xFFFFFF, 0.10 * hover * (1.0 - on));
+            self.text(label, &self.fonts.centered, r, blend(MUTED, TEXT, hover.max(on)));
+            self.focus_ring(r, CONTROL - 3.0, &response);
             if response.clicked && i != current {
                 picked = Some(i);
             }
@@ -335,290 +578,73 @@ impl App {
         picked
     }
 
+    /// A switch, from off (0) to on (1).
+    fn switch_mark(&self, x: f32, y: f32, at: f32, hover: f32, press: f32) {
+        let track = rect(x, y, 38.0, 20.0);
+        self.fill(track, 10.0, 0xFFFFFF, (0.16 + 0.08 * hover) * (1.0 - at));
+        self.fill(track, 10.0, self.accent, at);
+        // The knob stretches while it is held
+        let wide = 14.0 + 4.0 * press;
+        let knob = rect(mix(x + 3.0, x + 35.0 - wide, at), y + 3.0, wide, 14.0);
+        self.fill(knob, 7.0, blend(TEXT, self.on_accent(), at), 1.0);
+    }
+
     fn toggle(&mut self, x: f32, y: f32, width: f32, label: &str, on: bool) -> bool {
         let response = self.widget(rect(x, y, width, 34.0));
-        let track = rect(x, y + 7.0, 38.0, 20.0);
-        let back = if on { ACCENT } else if response.hover { 0x4A5464 } else { 0x3A4351 };
-        self.fill(track, 10.0, back, 1.0);
-        let knob = rect(if on { x + 21.0 } else { x + 3.0 }, y + 10.0, 14.0, 14.0);
-        self.fill(knob, 7.0, if on { ON_ACCENT } else { TEXT }, 1.0);
-        self.text(label, &self.body, rect(x + 48.0, y, width - 48.0, 34.0), TEXT);
-        self.focus_ring(track, 10.0, &response);
+        let at = self.motion.ease(key(label, 1), on as u8 as f32, 18.0);
+        let hover = self.motion.ease(key(label, 2), response.hover as u8 as f32, 16.0);
+        let press = self.motion.ease(key(label, 3), response.down as u8 as f32, 24.0);
+        self.switch_mark(x, y + 7.0, at, hover, press);
+        self.text(label, &self.fonts.body, rect(x + 48.0, y, width - 48.0, 34.0), blend(MUTED, TEXT, hover.max(at)));
+        self.focus_ring(rect(x, y + 7.0, 38.0, 20.0), 10.0, &response);
         response.clicked
     }
 
-    // ---- one frame ----
-
-    fn frame(&mut self) -> Result<()> {
-        let result = self.draw_frame();
-        // Cleared even after an error, so that one click is never acted on twice.
-        self.input.click = None;
-        self.input.activate = false;
-        result
-    }
-
-    fn draw_frame(&mut self) -> Result<()> {
-        if self.starting.is_some() || Instant::now() >= self.next_query {
-            self.query();
-        }
-        unsafe {
-            let dpi = GetDpiForWindow(self.hwnd) as f32;
-            let mut client = RECT::default();
-            GetClientRect(self.hwnd, &mut client)?;
-            if client.right == 0 || client.bottom == 0 {
-                return Ok(());
-            }
-
-            // Previews move only while this window is the one in use.
-            let now = Instant::now();
-            let active = GetForegroundWindow() == self.hwnd;
-            if active {
-                self.clock += (now - self.last_frame).as_secs_f32().min(0.25);
-            }
-            self.last_frame = now;
-            if active || !self.drawn_once {
-                self.drawn_once = true;
-                self.gpu.context.ClearState();
-                for (i, t) in self.thumbs.iter().enumerate() {
-                    self.gpu.draw_scene(&t.target, THUMB, i, self.clock)?;
-                }
-                self.gpu.context.OMSetRenderTargets(None, None);
-            }
-
-            let surface: IDXGISurface = self.swap.GetBuffer(0)?;
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
-                dpiX: dpi,
-                dpiY: dpi,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                ..Default::default()
-            };
-            let target = self.dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
-            self.dc.SetTarget(&target);
-            self.dc.SetDpi(dpi, dpi);
-            self.dc.BeginDraw();
-            self.dc.Clear(Some(&color(BACKGROUND, 1.0)));
-            self.layout(client.right as f32 * 96.0 / dpi, client.bottom as f32 * 96.0 / dpi);
-            self.dc.SetTarget(None);
-            self.dc.EndDraw(None, None)?;
-            self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
-        }
-        Ok(())
-    }
-
-    fn layout(&mut self, width: f32, height: f32) {
-        self.widgets = 0;
-        self.pointer = false;
-        let inner = width - 2.0 * PAD;
-
-        // Settings bar: wraps onto a second line when the window is narrow.
-        let items: [f32; 4] = if self.clock_tab { [346.0, 292.0, 128.0, 128.0] } else { [292.0, 330.0, 172.0, 176.0] };
-        let mut places = [(0.0, 0.0); 4];
-        let (mut x, mut line) = (0.0, 0.0);
-        for (place, w) in places.iter_mut().zip(items) {
-            if x > 0.0 && x + w > inner {
-                x = 0.0;
-                line += 1.0;
-            }
-            *place = (PAD + x, line * 46.0);
-            x += w + 24.0;
-        }
-        let bar = 34.0 + line * 46.0 + 2.0 * 20.0;
-        let bar_top = height - bar;
-
-        // Header
-        self.text("Wallpapers", &self.title, rect(PAD, 22.0, 320.0, 38.0), TEXT);
-        let status = if self.running && self.settings.paused {
-            "Paused".to_string()
-        } else if self.running {
-            format!("{} is on your desktop", SCENES[self.settings.scene].0)
-        } else if self.starting.is_some() {
-            "Starting...".to_string()
-        } else {
-            "Off. Pick a scene to turn it on".to_string()
+    /// The picture that a window shows next, to draw in.
+    fn window_target(&self, swap: &IDXGISwapChain1, dpi: f32) -> Result<ID2D1Bitmap1> {
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            dpiX: dpi,
+            dpiY: dpi,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            ..Default::default()
         };
-        self.text(&status, &self.body, rect(PAD, 58.0, 236.0, 22.0), MUTED);
-        let tabs = ["Scenes", "Clocks"].map(String::from);
-        if let Some(tab) = self.segments(PAD + 250.0, 33.0, 78.0, &tabs, self.clock_tab as usize) {
-            self.clock_tab = tab == 1;
-            self.scroll = 0.0;
-            self.hover = [0.0; 32];
-        }
-        let right = width - PAD;
-        if self.running {
-            let paused = self.settings.paused;
-            if self.button(rect(right - 214.0, 32.0, 100.0, 36.0), if paused { "Resume" } else { "Pause" }, paused) {
-                self.switch(shell::ID_PAUSE, !paused);
-            }
-            if self.button(rect(right - 104.0, 32.0, 104.0, 36.0), "Turn off", false) {
-                self.change(shell::ID_QUIT);
-            }
-        } else if self.starting.is_none() && self.button(rect(right - 104.0, 32.0, 104.0, 36.0), "Turn on", true) {
-            self.start();
-        }
-
-        // Cards: one per scene, or one per clock in front of the current scene
-        let clock_tab = self.clock_tab;
-        let (count, narrowest, most) = if clock_tab { (clock::CHOICES, 165.0, 6) } else { (SCENES.len(), 200.0, 5) };
-        let view = D2D_RECT_F { left: 0.0, top: HEADER, right: width, bottom: bar_top };
-        let columns = (((inner + GAP) / (narrowest + GAP)) as usize).clamp(1, most);
-        let card = (inner - GAP * (columns - 1) as f32) / columns as f32;
-        let image = card * 9.0 / 16.0;
-        let row = image + LABEL + 10.0;
-        let rows = count.div_ceil(columns);
-        self.max_scroll = (row * rows as f32 + 6.0 - (bar_top - HEADER)).max(0.0);
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll);
-        if clock_tab {
-            self.draw_clocks(image);
-        }
-        unsafe { self.dc.PushAxisAlignedClip(&view, D2D1_ANTIALIAS_MODE_ALIASED) };
-        self.clip = Some(view);
-        let mut chosen = None;
-        for i in 0..count {
-            let name = if clock_tab { clock::choice_name(i) } else { SCENES[i].0 };
-            let scene = if clock_tab { self.settings.scene } else { i };
-            let x = PAD + (i % columns) as f32 * (card + GAP);
-            let mut y = HEADER + 6.0 + (i / columns) as f32 * row - self.scroll;
-            // Keep the card reached by keyboard in view.
-            if self.input.focus == Some(self.widgets) && self.max_scroll > 0.0 {
-                let shift = (y + row - bar_top).max(0.0) - (HEADER + 6.0 - y).max(0.0);
-                self.scroll += shift;
-                y -= shift;
-            }
-            let r = rect(x, y, card, image);
-            let response = self.widget(rect(x, y, card, image + LABEL));
-            self.hover[i] += ((response.hover as u8 as f32) - self.hover[i]) * 0.35;
-            let lift = self.hover[i] * 4.0;
-            let shown = grow(r, lift);
-            let (sx, sy) = ((card + 2.0 * lift) / THUMB.0 as f32, (image + 2.0 * lift) / THUMB.1 as f32);
-            let rounded = D2D1_ROUNDED_RECT { rect: shown, radiusX: 10.0, radiusY: 10.0 };
-            unsafe {
-                let m = Matrix3x2 { M11: sx, M12: 0.0, M21: 0.0, M22: sy, M31: shown.left, M32: shown.top };
-                self.thumbs[scene].brush.SetTransform(&m);
-                self.dc.FillRoundedRectangle(&rounded, &self.thumbs[scene].brush);
-                if let Some(picture) = i.checked_sub(1).filter(|_| clock_tab).and_then(|n| self.clocks.images.get(n)) {
-                    let size = picture.GetSize();
-                    let place = rect(x + (card - size.width) / 2.0, y + (image - size.height) / 2.0, size.width, size.height);
-                    self.dc.DrawBitmap(picture, Some(&place), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
-                }
-            }
-            let selected = if clock_tab { self.settings.clock } else { self.settings.scene };
-            let current = i == selected && (self.running || self.starting.is_some());
-            if current {
-                self.outline(grow(shown, 2.5), 12.0, 2.5, ACCENT, 1.0);
-            } else {
-                self.outline(shown, 10.0, 1.0, 0xFFFFFF, if response.hover { 0.40 } else { 0.10 });
-            }
-            if response.focus {
-                self.outline(grow(shown, 6.0), 15.0, 2.0, TEXT, 1.0);
-            }
-            self.text(name, &self.strong, rect(x + 2.0, y + image + 6.0, card - 62.0, 26.0), TEXT);
-            if current {
-                let badge = rect(x + card - 58.0, y + image + 9.0, 58.0, 21.0);
-                self.fill(badge, 10.5, ACCENT, 0.16);
-                self.text("Active", &self.centered, badge, ACCENT);
-            }
-            if response.clicked {
-                chosen = Some(i);
-            }
-        }
-        self.clip = None;
-        unsafe { self.dc.PopAxisAlignedClip() };
-        if let Some(i) = chosen {
-            self.change(if clock_tab { shell::ID_CLOCK } else { shell::ID_SCENE } + i as u32);
-            if !self.running && self.starting.is_none() {
-                self.start();
-            }
-        }
-
-        // Settings bar
-        self.fill(rect(0.0, bar_top, width, bar), 0.0, PANEL, 1.0);
-        let top = bar_top + 20.0;
-        if clock_tab {
-            self.clock_bar(top, places, items);
-            return;
-        }
-        let (x, y) = places[0];
-        self.text("Frame rate", &self.body, rect(x, top + y, 80.0, 34.0), MUTED);
-        let labels = FPS.map(|f| f.to_string());
-        if let Some(i) = self.segments(x + 80.0, top + y, 50.0, &labels, self.settings.fps) {
-            self.change(shell::ID_FPS + i as u32);
-        }
-        let (x, y) = places[1];
-        self.text("Resolution", &self.body, rect(x, top + y, 80.0, 34.0), MUTED);
-        let labels = QUALITY.map(|q| q.0.split(' ').next().unwrap_or_default().to_string());
-        if let Some(i) = self.segments(x + 80.0, top + y, 80.0, &labels, self.settings.quality) {
-            self.change(shell::ID_QUALITY + i as u32);
-        }
-        let (x, y) = places[2];
-        if self.toggle(x, top + y, items[2], "Pause on battery", self.settings.pause_on_battery) {
-            self.switch(shell::ID_BATTERY, !self.settings.pause_on_battery);
-        }
-        let (x, y) = places[3];
-        if self.toggle(x, top + y, items[3], "Start with Windows", self.autostart) {
-            self.switch(shell::ID_AUTOSTART, !self.autostart);
-        }
+        unsafe { self.dc.CreateBitmapFromDxgiSurface(&swap.GetBuffer::<IDXGISurface>(0)?, Some(&props)) }
     }
 
-    fn clock_bar(&mut self, top: f32, places: [Point; 4], items: [f32; 4]) {
-        let (x, y) = places[0];
-        self.text("Position", &self.body, rect(x, top + y, 60.0, 34.0), MUTED);
-        if let Some(i) = self.segments(x + 60.0, top + y, 70.0, &clock::PLACES.map(String::from), self.settings.clock_place) {
-            self.change(shell::ID_PLACE + i as u32);
-        }
-        let (x, y) = places[1];
-        self.text("Size", &self.body, rect(x, top + y, 38.0, 34.0), MUTED);
-        let labels = clock::SIZES.map(|s| s.0.to_string());
-        if let Some(i) = self.segments(x + 38.0, top + y, 82.0, &labels, self.settings.clock_size) {
-            self.change(shell::ID_SIZE + i as u32);
-        }
-        let (x, y) = places[2];
-        if self.toggle(x, top + y, items[2], "24-hour", self.settings.h24) {
-            self.switch(shell::ID_H24, !self.settings.h24);
-        }
-        let (x, y) = places[3];
-        if self.toggle(x, top + y, items[3], "Show date", self.settings.date) {
-            self.switch(shell::ID_DATE, !self.settings.date);
-        }
-    }
-
-    /// Prepares the clock pictures for cards this tall. Each is drawn to fill its card, not to scale.
-    fn draw_clocks(&mut self, card_height: f32) {
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) } as f32;
-        let height = card_height * dpi / 96.0;
-        let now = clock::Now::get(&self.settings);
-        let key = (self.settings.scene, now.stamp(), height as u32);
-        if self.clocks.key == Some(key) {
-            return;
-        }
-        let scene = self.settings.scene;
+    /// A clock as a picture for the window.
+    fn overlay(&self, image: &clock::Image, dpi: f32) -> Result<ID2D1Bitmap1> {
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
             dpiX: dpi,
             dpiY: dpi,
             ..Default::default()
         };
-        self.clocks.images = (1..clock::CHOICES)
-            .filter_map(|i| {
-                let style = clock::style_for(i, scene)?;
-                let image = clock::render(style, scene, &now, height / clock::preview_height(style)).ok()?;
-                let size = D2D_SIZE_U { width: image.w as u32, height: image.h as u32 };
-                unsafe { self.dc.CreateBitmap(size, Some(image.px.as_ptr().cast()), size.width * 4, &props).ok() }
-            })
-            .collect();
-        self.clocks.key = Some(key);
+        let size = D2D_SIZE_U { width: image.w as u32, height: image.h as u32 };
+        unsafe { self.dc.CreateBitmap(size, Some(image.px.as_ptr().cast()), size.width * 4, &props) }
     }
 
     fn resize(&mut self) -> Result<()> {
         unsafe {
             self.dc.SetTarget(None);
-            self.swap.ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))
+            self.gpu.context.ClearState();
+            self.swap.ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, WAITABLE)
         }
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
+        self.touched();
         let last = self.widgets.saturating_sub(1);
         let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let (first, count, columns) = self.grid;
+        let page = 420.0;
+        match key {
+            VK_PRIOR => return self.scroll_by(-page),
+            VK_NEXT => return self.scroll_by(page),
+            VK_HOME => return self.scroll_by(f32::MIN),
+            VK_END => return self.scroll_by(f32::MAX),
+            _ => {}
+        }
         let step = match key {
             VK_TAB if back => -1,
             VK_TAB | VK_RIGHT | VK_DOWN => 1,
@@ -629,69 +655,222 @@ impl App {
             }
             _ => return,
         };
-        self.input.focus = Some(match self.input.focus {
-            None => 0,
-            Some(i) if step > 0 => if i >= last { 0 } else { i + 1 },
-            Some(i) => if i == 0 { last } else { i - 1 },
+        self.reveal = true;
+        let arrow = key != VK_TAB && self.mover.is_none();
+        let card = self.input.focus.and_then(|f| f.checked_sub(first)).filter(|&i| i < count);
+        self.input.focus = Some(match (self.input.focus, card) {
+            // The arrows start at the wallpaper that is on, and move by rows as well
+            (None, _) if arrow && count > 0 => first + if self.tab == Tab::Widgets { self.settings.clock.saturating_sub(1) } else { self.settings.scene },
+            (_, Some(i)) if key == VK_DOWN => first + if i + columns < count { i + columns } else { i },
+            (_, Some(i)) if key == VK_UP && i >= columns => first + i - columns,
+            (None, _) => 0,
+            (Some(i), _) if step > 0 => if i >= last { 0 } else { i + 1 },
+            (Some(i), _) => if i == 0 { last } else { i - 1 },
+        });
+    }
+
+    fn scroll_by(&mut self, by: f32) {
+        self.scroll_to = (self.scroll_to + by).clamp(0.0, self.max_scroll);
+        self.touched();
+    }
+
+    /// The user did something: follow the screen's own speed for a moment.
+    fn touched(&mut self) {
+        self.last_input = Instant::now();
+    }
+
+    /// How long the next picture can wait, in milliseconds. 0 follows the screen.
+    fn wait(&self) -> u32 {
+        let since = self.last_frame.elapsed().as_millis() as u32;
+        let left = |ms: u32| ms.saturating_sub(since).max(1);
+        if self.mover.is_some() || self.motion.moving || self.last_input.elapsed() < Duration::from_millis(900) {
+            0
+        } else if unsafe { GetForegroundWindow() } == self.hwnd {
+            left(if self.tab == Tab::Widgets { 16 } else { 33 }) // widgets are small, and are looked at closely
+        } else {
+            left(250)
+        }
+    }
+}
+
+impl Fonts {
+    fn new() -> Result<Self> {
+        unsafe {
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let mut installed = None;
+            write.GetSystemFontCollection(&mut installed, false)?;
+            let installed = installed.unwrap();
+            // The newer fonts are only in Windows 11
+            let family = |new: PCWSTR, old: PCWSTR| {
+                let (mut index, mut found) = (0, FALSE);
+                let _ = installed.FindFamilyName(new, &mut index, &mut found);
+                if found.as_bool() { new } else { old }
+            };
+            let words = family(w!("Segoe UI Variable Text"), w!("Segoe UI"));
+            let large = family(w!("Segoe UI Variable Display"), w!("Segoe UI"));
+            let icons = family(w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets"));
+            let format = |face: PCWSTR, size: f32, weight: DWRITE_FONT_WEIGHT, align: DWRITE_TEXT_ALIGNMENT| -> Result<IDWriteTextFormat> {
+                let f = write.CreateTextFormat(face, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+                f.SetTextAlignment(align)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                Ok(f)
+            };
+            let (left, middle) = (DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_CENTER);
+            Ok(Fonts {
+                name: format(large, 46.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
+                label: format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
+                body: format(words, 13.5, DWRITE_FONT_WEIGHT_NORMAL, left)?,
+                small: format(words, 12.0, DWRITE_FONT_WEIGHT_NORMAL, left)?,
+                strong: format(words, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
+                centered: format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?,
+                icon: format(icons, 13.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
+                small_icon: format(icons, 10.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
+            })
+        }
+    }
+}
+
+/// Skipped when a message arrives while a frame is being drawn.
+fn with_app(f: &mut dyn FnMut(&mut App)) {
+    APP.with(|a| {
+        if let Ok(mut a) = a.try_borrow_mut() {
+            if let Some(app) = a.as_mut() {
+                f(app);
+            }
+        }
+    })
+}
+
+/// Draws the next picture, and builds everything again if the graphics card was reset.
+fn draw(hwnd: HWND) {
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        return;
+    }
+    let mut lost = false;
+    with_app(&mut |a| lost = a.frame().is_err());
+    if lost {
+        APP.with(|a| {
+            let mut a = a.borrow_mut();
+            *a = None;
+            *a = App::new(hwnd).ok();
         });
     }
 }
 
+/// How thick the invisible edge is by which a window can be resized.
+fn border(hwnd: HWND) -> i32 {
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd);
+        GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+const WINDOW_BUTTONS: [u32; 3] = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE];
+
 extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // Skipped when a message arrives while a frame is being drawn.
-    let with = |f: &mut dyn FnMut(&mut App)| {
-        APP.with(|a| {
-            if let Ok(mut a) = a.try_borrow_mut() {
-                if let Some(app) = a.as_mut() {
-                    f(app);
-                }
-            }
-        })
-    };
+    let with = |f: &mut dyn FnMut(&mut App)| with_app(f);
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
     let point = || ((lp.0 as i16) as f32 * 96.0 / dpi, ((lp.0 >> 16) as i16) as f32 * 96.0 / dpi);
+    let on_button = WINDOW_BUTTONS.iter().position(|&b| b as usize == wp.0);
     unsafe {
         match msg {
-            WM_TIMER => {
-                if !IsIconic(hwnd).as_bool() {
-                    let mut lost = false;
-                    with(&mut |a| lost = a.frame().is_err());
-                    if lost {
-                        // The GPU was reset: build everything again.
-                        APP.with(|a| {
-                            let mut a = a.borrow_mut();
-                            *a = None;
-                            *a = App::new(hwnd).ok();
-                        });
-                    }
-                }
+            // The window draws its own top; Windows keeps the other edges and the shadow.
+            WM_NCCALCSIZE if wp.0 != 0 => {
+                let area = lp.0 as *mut NCCALCSIZE_PARAMS;
+                let top = (*area).rgrc[0].top;
+                let result = DefWindowProcW(hwnd, msg, wp, lp);
+                (*area).rgrc[0].top = top + if IsZoomed(hwnd).as_bool() { border(hwnd) } else { 0 };
+                return result;
             }
+            WM_NCHITTEST => {
+                let usual = DefWindowProcW(hwnd, msg, wp, lp);
+                if usual.0 != HTCLIENT as isize {
+                    return usual;
+                }
+                let mut p = POINT { x: (lp.0 as i16) as i32, y: ((lp.0 >> 16) as i16) as i32 };
+                let _ = ScreenToClient(hwnd, &mut p);
+                let mut client = RECT::default();
+                let _ = GetClientRect(hwnd, &mut client);
+                let at = (p.x as f32 * 96.0 / dpi, p.y as f32 * 96.0 / dpi);
+                let from_right = client.right as f32 * 96.0 / dpi - at.0;
+                if at.1 < frame::BUTTON.1 && from_right < 3.0 * frame::BUTTON.0 {
+                    return LRESULT(WINDOW_BUTTONS[2 - (from_right / frame::BUTTON.0).clamp(0.0, 2.0) as usize] as isize);
+                }
+                if p.y < border(hwnd) && !IsZoomed(hwnd).as_bool() {
+                    return LRESULT(HTTOP as isize);
+                }
+                let mut control = false;
+                with(&mut |a| control = a.solid.iter().any(|r| contains(r, at)));
+                return LRESULT(if at.1 < TOP && !control { HTCAPTION } else { HTCLIENT } as isize);
+            }
+            WM_NCMOUSEMOVE => {
+                with(&mut |a| {
+                    a.input.mouse = None;
+                    if a.caption != on_button {
+                        a.caption = on_button;
+                        a.touched();
+                    }
+                });
+                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0,
+                });
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            WM_NCMOUSELEAVE => with(&mut |a| a.caption = None),
+            WM_NCLBUTTONDOWN if on_button.is_some() => {}
+            WM_NCLBUTTONUP if on_button.is_some() => {
+                let command = match on_button {
+                    Some(0) => SC_MINIMIZE,
+                    Some(1) if IsZoomed(hwnd).as_bool() => SC_RESTORE,
+                    Some(1) => SC_MAXIMIZE,
+                    _ => SC_CLOSE,
+                };
+                let _ = PostMessageW(hwnd, WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0));
+            }
+            // Windows runs its own loop while the window is moved or resized
+            WM_ENTERSIZEMOVE => {
+                SetTimer(hwnd, 1, USER_TIMER_MINIMUM, None);
+            }
+            WM_EXITSIZEMOVE => {
+                let _ = KillTimer(hwnd, 1);
+            }
+            WM_TIMER => draw(hwnd),
+            WM_SETTINGCHANGE => with(&mut |a| a.motion.still = !animations()),
+            WM_ACTIVATE => with(&mut |a| a.touched()),
             WM_SIZE => with(&mut |a| {
                 if wp.0 as u32 != SIZE_MINIMIZED && a.resize().is_ok() {
+                    a.touched();
                     let _ = a.frame();
                 }
             }),
             WM_MOUSEMOVE => {
-                with(&mut |a| a.input.mouse = Some(point()));
+                with(&mut |a| {
+                    a.input.mouse = Some(point());
+                    a.caption = None;
+                    a.touched();
+                });
                 let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
-                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0,
                 });
             }
-            WM_MOUSELEAVE => with(&mut |a| a.input.mouse = None),
+            WM_MOUSELEAVE => with(&mut |a| {
+                a.input.mouse = None;
+                a.touched();
+            }),
             WM_LBUTTONDOWN => with(&mut |a| {
                 a.input.press = Some(point());
                 a.input.focus = None;
+                a.touched();
             }),
             WM_LBUTTONUP => with(&mut |a| {
                 a.input.click = a.input.press.take().map(|down| (down, point()));
+                a.touched();
                 let _ = a.frame(); // at once, so that a second quick click cannot replace this one
             }),
             WM_MOUSEWHEEL => with(&mut |a| {
                 a.input.focus = None;
-                a.scroll = (a.scroll - (wp.0 >> 16) as i16 as f32 * 0.7).clamp(0.0, a.max_scroll);
+                a.scroll_by((wp.0 >> 16) as i16 as f32 * -0.95);
             }),
             WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => {
                 let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -753,20 +932,40 @@ pub fn run() -> Result<()> {
         )?;
         let dark = TRUE;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark as *const BOOL).cast(), 4);
-        let caption = COLORREF(0x181310); // BACKGROUND, as BGR
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, (&caption as *const COLORREF).cast(), 4);
+        // Applies the window's own top
+        SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)?;
 
         let app = App::new(hwnd)?;
         APP.with(|a| *a.borrow_mut() = Some(app));
+        draw(hwnd); // so that it never opens empty
         let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
-        SetTimer(hwnd, 1, FRAME_MS, None);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        loop {
+            let (mut wait, mut vsync) = (250, HANDLE::default());
+            with_app(&mut |a| (wait, vsync) = (a.wait(), a.vsync));
+            if IsIconic(hwnd).as_bool() {
+                wait = 250;
+            }
+            if wait == 0 {
+                WaitForSingleObject(vsync, 50);
+            } else {
+                MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    APP.with(|a| a.borrow_mut().take());
+                    return Ok(());
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            // A message may have come first: then only if the next picture is due as well
+            let mut due = false;
+            with_app(&mut |a| due = a.wait() <= 1);
+            if due {
+                draw(hwnd);
+            }
         }
-        APP.with(|a| a.borrow_mut().take());
-        Ok(())
     }
 }

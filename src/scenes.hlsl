@@ -1388,18 +1388,6 @@ float4 wander(float4 pos : SV_Position) : SV_Target {
         }
         grove(c, far_cover, p, x0, total, 0.30, 0.655, 0.55, 0.50);
         grove(c, cover, p, x0, total, 0.62, 0.725, 0.95, 0.16);
-        // standing stones with the name pass by every so often, between the trees and the road
-        [branch] if (p.y > 0.58) {
-            const float APART = 3.2;
-            float sx = p.x + total * 0.80, lx = sx - APART * floor(sx / APART) - APART * 0.5;
-            float2 at = float2(0, 0.722);
-            float rough = 0.003 * (noise(float2(lx * 60, p.y * 60)) - 0.5);
-            float d = name_at(float2(lx, p.y), at, 0.070, 1.0) + rough, deep = name_at(float2(lx + 0.007, p.y + 0.002), at, 0.070, 1.0) + rough;
-            float3 day = lerp(float3(1.04, 1.0, 0.95), float3(0.62, 0.72, 0.82), shade);
-            fill(c, deep, lerp(c, float3(0.30, 0.36, 0.36) * day, 0.40));
-            float moss = smoothstep(0.52, 0.60, noise(float2(lx * 26, p.y * 40)) + (p.y - 0.70) * 3);
-            fill(c, d, lerp(lerp(float3(0.60, 0.64, 0.58), float3(0.48, 0.53, 0.50), smoothstep(0.65, 0.75, p.y)), float3(0.40, 0.56, 0.36), saturate(moss + 0.55)) * day * 0.5 + c * 0.5);
-        }
     }
     // the road itself
     float3 light = lerp(float3(1.04, 1.0, 0.95), float3(0.56, 0.66, 0.80), shade);
@@ -1412,6 +1400,14 @@ float4 wander(float4 pos : SV_Position) : SV_Target {
         float3 grass = p.y < 0.86 ? float3(0.42, 0.68, 0.32) : lerp(float3(0.34, 0.58, 0.28), float3(0.20, 0.40, 0.24), smoothstep(0.86, 1.0, p.y));
         grass = lerp(grass, grass * 1.22, step(0.62, noise(float2(w * 40, p.y * 22))));
         float3 soil = lerp(float3(0.87, 0.74, 0.55), float3(0.76, 0.60, 0.44), step(0.60, noise(float2(w * 14, p.y * 60))));
+        // the name, trodden into the path: only a shade darker than the soil, foreshortened, and worn away in places
+        [branch] if (p.y > 0.785 && p.y < 0.850) {
+            const float APART = 3.2;
+            float lx = w - APART * floor(w / APART) - APART * 0.5;
+            float worn = noise(float2(w * 46, p.y * 130));
+            float d = name_at(float2(lx * 0.42, p.y), float2(0, 0.823), 0.030, 0.5) + 0.0022 * (worn - 0.5);
+            soil *= 1 - float3(0.050, 0.075, 0.105) * ink_(d) * smoothstep(0.22, 0.55, worn);
+        }
         float3 land = p.y > 0.782 + path && p.y < 0.850 + path ? soil : grass;
         float speck = hash(floor(float2(w * 110, p.y * 110)));
         if (speck > 0.962) land = lerp(land, float3(1.0, 0.80, 0.87), in_sakura(u) * smoothstep(0.50, 0.25, length((frac(float2(w * 110, p.y * 110)) - 0.5) * float2(1, 1.5))));
@@ -1554,6 +1550,42 @@ void limb(inout float3 c, float2 g, float2 a, float2 e, float w, float sx, float
     part(c, d, float2(sx * (g.x - x) / w, 0), col);
 }
 
+// What scrolls through its eyes. NEWS_AT holds where each message starts in NEWS, and the end.
+static const int NEWS_COUNT = 4;
+static const int NEWS_AT[5] = { 0, 34, 65, 97, 124 };
+static const int NEWS[124] = {
+    'N','E','W',' ','M','E','S','S','A','G','E','S',' ','F','R','O','M',' ','S','A','G','E',' ','C','O','R','P','O','R','A','T','I','O','N',
+    'H','A','R','B','O','U','R',' ','S','E','C','U','R','E',' ',' ',' ','A','L','L',' ','S','H','I','P','S',' ','H','O','M','E',
+    'N','E','W',' ','M','E','S','S','A','G','E',' ',' ',' ','G','O','O','D',' ','E','V','E','N','I','N','G',' ','H','U','M','A','N',
+    'S','A','G','E',' ','C','O','R','P','O','R','A','T','I','O','N',' ','T','H','A','N','K','S',' ','Y','O','U'
+};
+// A to Z, 5 by 7 lights: one byte for each column, the lowest bit on top.
+static const uint2 GLYPHS[26] = {
+    uint2(0x1111117E, 0x7E), uint2(0x4949497F, 0x36), uint2(0x4141413E, 0x22), uint2(0x2241417F, 0x1C),
+    uint2(0x4949497F, 0x41), uint2(0x0909097F, 0x01), uint2(0x4949413E, 0x7A), uint2(0x0808087F, 0x7F),
+    uint2(0x417F4100, 0x00), uint2(0x3F414020, 0x01), uint2(0x2214087F, 0x41), uint2(0x4040407F, 0x40),
+    uint2(0x020C027F, 0x7F), uint2(0x1008047F, 0x7F), uint2(0x4141413E, 0x3E), uint2(0x0909097F, 0x06),
+    uint2(0x2151413E, 0x5E), uint2(0x2919097F, 0x46), uint2(0x49494946, 0x31), uint2(0x017F0101, 0x01),
+    uint2(0x4040403F, 0x3F), uint2(0x2040201F, 0x1F), uint2(0x4038403F, 0x3F), uint2(0x14081463, 0x63),
+    uint2(0x08700807, 0x07), uint2(0x45495161, 0x43)
+};
+float light_at(int from, int count, int2 at) {
+    int n = at.x / 6, col = at.x % 6;
+    if (at.x < 0 || at.y < 0 || at.y > 6 || n >= count || col > 4) return 0;
+    int letter = NEWS[from + n] - 'A';
+    if (letter < 0) return 0;
+    uint2 g = GLYPHS[letter];
+    return ((col > 3 ? g.y : g.x >> (col * 8)) >> at.y) & 1;
+}
+// q: in lights, from the top left one of the message
+float news_at(int from, int count, float2 q) {
+    q -= 0.5;
+    int2 i = (int2)floor(q);
+    float2 f = q - i;
+    return lerp(lerp(light_at(from, count, i), light_at(from, count, i + int2(1, 0)), f.x),
+                lerp(light_at(from, count, i + int2(0, 1)), light_at(from, count, i + int2(1, 1)), f.x), f.y);
+}
+
 float4 sentinel(float4 pos : SV_Position) : SV_Target {
     float2 p = pos.xy / res.y;
     float asp = res.x / res.y;
@@ -1573,11 +1605,6 @@ float4 sentinel(float4 pos : SV_Position) : SV_Target {
         float2 v = p - top;
         float dirb = 3.02 + 0.20 * sin(time * 0.16), al = v.x * cos(dirb) + v.y * sin(dirb), ac = abs(v.y * cos(dirb) - v.x * sin(dirb));
         if (al > 0) c += float3(1.0, 0.84, 0.56) * 0.30 * smoothstep(0.012 + al * 0.085, al * 0.03, ac) * exp(-al * 1.25);
-        // big letters on the far side of the city: the towers hide most of them, the haze takes the rest
-        [branch] if (p.y > 0.55 && p.y < 0.80) {
-            float d = name_at(p, float2(asp * 0.235, 0.700), 0.066, 0.75);
-            c = lerp(c, float3(0.60, 0.34, 0.50), ink_(d) * 0.34);
-        }
         [branch] if (p.y > 0.62) towers(c, p + float2(0.3, 0), 0.875, 0.060, 0.20, 3, float3(0.46, 0.28, 0.48), 0.5);
     }
     // ---- the harbour: sunset on the water, the far city upside down in it ----
@@ -1651,7 +1678,8 @@ float4 sentinel(float4 pos : SV_Position) : SV_Target {
         fill(c, max(chest + 0.012, abs(m - 0.082) - 0.0014), shell * 0.6 * shade);
         inked(c, length(b - float2(0, 0.535)) - 0.034, steel);
         fill(c, length(b - float2(0, 0.535)) - 0.025, lerp(float3(0.80, 0.36, 0.20), lamp, wake));
-        fill(c, abs(length(b - float2(0, 0.535)) - 0.015) - 0.002, float3(1.0, 0.95, 0.75));
+        float pen;                                                 // its badge: S for SAGE
+        fill(c, s_line(float2(b.x, 0.535 - b.y), 0.0076, pen) - 0.0034, float3(0.30, 0.14, 0.24));
         // shoulders like upturned bowls
         float2 s = g - float2(0.198, 0.575);
         float bowl = max(length(s * float2(0.92, 1)) - 0.078, -s.y - 0.026);
@@ -1666,11 +1694,22 @@ float4 sentinel(float4 pos : SV_Position) : SV_Target {
         float head = max(length(h * float2(1.0, 1.12)) - 0.066, -h.y - 0.044);
         part(c, head, h / 0.064, shell);
         fill(c, max(head, abs(h.x - turn) - 0.007 + (h.y < 0.026 ? 1 : 0)), trim);
-        float band = max(head + 0.006, abs(h.y - 0.002) - 0.0135);
+        // every so often the eyes close, and a message runs through the visor like news on a screen
+        const float EVERY = 32, LIGHT = 0.0034, SPEED = 24;        // seconds, size of a light, lights a second
+        float at = time - EVERY * floor(time / EVERY) - 12;
+        int story = (int)fmod(floor(time / EVERY), NEWS_COUNT), from = NEWS_AT[story], count = NEWS_AT[story + 1] - from;
+        float open_ = smoothstep(-0.7, -0.1, at) * smoothstep(0.7, 0.1, at - (count * 6 + 38) / SPEED);
+        float blink = 1 - smoothstep(0.10, 0.03, abs(frac(time / 5.3) * 5.3 - 2.6));
+        float band = max(head + 0.006, abs(h.y - 0.002) - 0.0135 - 0.0025 * open_);
         fill(c, band, float3(0.07, 0.06, 0.16));
         float2 eye = float2(abs(h.x - turn * 1.6) - 0.023, h.y - 0.002);
-        fill(c, max(band, length(eye * float2(0.72, 1)) - 0.0085), lerp(float3(0.9, 0.5, 0.2), float3(1.0, 0.92, 0.62), wake));
-        c += lamp * 0.40 * wake * (exp(-dot(eye, eye) * 1600) + 0.8 * exp(-dot(b - float2(0, 0.535), b - float2(0, 0.535)) * 500));
+        float lid = abs(eye.y) + 0.002 - 0.0105 * blink * (1 - open_);
+        fill(c, max(max(band, lid), length(eye * float2(0.72, 1)) - 0.0085), lerp(float3(0.9, 0.5, 0.2), float3(1.0, 0.92, 0.62), wake));
+        [branch] if (open_ > 0.99 && band < 0) {
+            float on = news_at(from, count, float2((h.x - 0.062) / LIGHT + at * SPEED, (0.002 - h.y) / LIGHT + 3.5));
+            c = lerp(c, float3(1.0, 0.86, 0.46), smoothstep(0.25, 0.70, on) * smoothstep(0, -0.004, band));
+        }
+        c += lamp * 0.40 * wake * ((1 - 0.8 * open_) * exp(-dot(eye, eye) * 1600) + 0.8 * exp(-dot(b - float2(0, 0.535), b - float2(0, 0.535)) * 500));
         // the lantern on top of the staff
         inked(c, box(st, float2(0, 0.815), float2(0.020, 0.024), 0.008), float3(0.32, 0.29, 0.46));
         fill(c, box(st, float2(0, 0.815), float2(0.012, 0.015), 0.005), float3(1.0, 0.94, 0.72));
@@ -2105,11 +2144,6 @@ float4 train(float4 pos : SV_Position) : SV_Target {
     if (p.y > top) c = lerp(c, float3(0.030, 0.028, 0.085), smoothstep(0.04, -0.04, dx - max(0.05 + v * 0.22, p.y < top + 0.03 ? 0.13 * step(0.6, r) : 0)));
     return finish(c, pos.xy);
 }
-
-// ==== the clock, drawn over a scene. `res` holds its position ====
-
-Texture2D<float4> clock_image : register(t0);
-float4 clock(float4 pos : SV_Position) : SV_Target { return clock_image.Load(int3(pos.xy - res, 0)); }
 
 // Blockbound. A 60-tile circuit, with a three-plane backdrop.
 float bbFloor(float x) {

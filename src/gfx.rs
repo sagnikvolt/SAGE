@@ -1,6 +1,9 @@
 //! Direct3D 11 rendering: one shared device, one small swap chain per monitor.
-use crate::{clock, shell, Settings, SCENES};
+use crate::widgets::{self, show::{Lens, Show}};
+use crate::{clock, shell, usage, Settings, SCENES};
 use std::cell::OnceCell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use windows::core::{w, Interface, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::*;
@@ -34,6 +37,130 @@ impl Drop for Surface {
     }
 }
 
+/// Which scenes `prepare_scenes` has finished.
+pub type Ready = Arc<[AtomicBool; SCENES.len()]>;
+
+/// Draws every scene once on other threads. The graphics driver compiles a scene when it is first drawn, which takes
+/// up to two seconds the first time on a computer, and keeps the result for every later device. Begins with `first`.
+pub fn prepare_scenes(first: usize) -> Ready {
+    let ready: Ready = Arc::new([const { AtomicBool::new(false) }; SCENES.len()]);
+    let next = Arc::new(AtomicUsize::new(0));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
+    for _ in 0..threads {
+        let (ready, next) = (ready.clone(), next.clone());
+        std::thread::spawn(move || {
+            let device = || -> Result<_> {
+                let mut gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+                gpu.hand_over = true;
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: 400,
+                    Height: 225,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                    ..Default::default()
+                };
+                let (mut texture, mut target) = (None, None);
+                unsafe {
+                    gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+                    gpu.device.CreateRenderTargetView(&texture.unwrap(), None, Some(&mut target))?;
+                }
+                let strips = gpu.interface()?.strips;
+                let desc = DXGI_SWAP_CHAIN_DESC1 {
+                    Width: 8,
+                    Height: 8,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 2,
+                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                    AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                    ..Default::default()
+                };
+                // Belongs to no window
+                let shown = unsafe { gpu.factory.CreateSwapChainForComposition(&gpu.device, &desc, None)? };
+                Ok((gpu, target.unwrap(), strips, shown))
+            };
+            let device = device().ok();
+            loop {
+                let turn = next.fetch_add(1, Relaxed);
+                if turn >= SCENES.len() {
+                    break;
+                }
+                let scene = (first + turn) % SCENES.len();
+                let done = &ready[scene];
+                if let Some((gpu, target, strips, shown)) = &device {
+                    // The driver compiles a scene again after showing it about ten times, so it is shown here, where
+                    // nobody sees or waits for it. One row of pixels is enough for that.
+                    let row = RECT { left: 0, top: 0, right: 64, bottom: 1 };
+                    for i in 0..14 {
+                        for size in [(400, 225), (1280, 720)] {
+                            let _ = gpu.draw_rows(target, size, scene, 28.0 + i as f32 / 30.0, Some((strips, row)));
+                        }
+                        let _ = unsafe { shown.Present(0, DXGI_PRESENT(0)) };
+                    }
+                }
+                done.store(true, Relaxed); // also after a failure: the window then draws the scene without this help
+            }
+        });
+    }
+    ready
+}
+
+pub struct WindowLook {
+    shaders: [ID3D11PixelShader; 4],
+    constants: ID3D11Buffer,
+    pub strips: ID3D11RasterizerState,
+}
+
+/// Which shader of `interface.hlsl`.
+#[derive(Clone, Copy)]
+pub enum Look {
+    Panel,
+    Soften,
+    Ambient,
+    Emblem,
+}
+
+/// See `interface.hlsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Panel {
+    pub bounds: [f32; 4],
+    pub uv: [f32; 4],
+    pub tilt: [f32; 2],
+    pub radius: f32,
+    pub alpha: f32,
+    pub light: [f32; 2],
+    pub shine: f32,
+    pub shadow: f32,
+    pub fade: [f32; 4],
+    pub ring: [f32; 4],
+    pub shade: f32,
+    pub unit: f32,
+    pub melt: f32,
+    pub edge: f32,
+}
+
+/// See `widgets.hlsl`.
+#[repr(C)]
+pub struct Sprite {
+    pub turn: [f32; 4],
+    pub middle: [f32; 2],
+    pub size: [f32; 2],
+    pub part: [f32; 4],
+    pub alpha: f32,
+    pub shine: f32,
+    pub wave: f32,
+    pub wave_length: f32,
+    pub phase: f32,
+    /// Over how many pixels a cut edge fades.
+    pub soft: f32,
+    pub unused: [f32; 2],
+}
+
 /// A device on the low-power GPU, able to draw any scene. Used by the wallpaper and the gallery.
 pub struct Gpu {
     pub factory: IDXGIFactory6,
@@ -46,9 +173,11 @@ pub struct Gpu {
     signature: Option<ID3D11ShaderResourceView>,
     apart: Option<ID3D11ShaderResourceView>,
     s_shape: bool, // the name begins with S, a shape that some scenes can take
-    clock: ID3D11PixelShader,
+    sprite: ID3D11PixelShader,
+    sprite_constants: ID3D11Buffer,
     over: ID3D11BlendState, // premultiplied alpha
     constants: ID3D11Buffer,
+    hand_over: bool, // leave decoded paintings in `DECODED`
 }
 
 // Store sprite IDs in the unused alpha channel. Each span starts at the given
@@ -141,6 +270,40 @@ fn mark_travellers(pixels: &mut [[u8; 4]], stride: usize) {
     }
 }
 
+type Art = (u32, u32, Vec<[u8; 4]>);
+
+/// Paintings that `prepare_scenes` decoded, for the window to pick up: it would stand still for as long as that takes.
+static DECODED: [Mutex<Option<Art>>; crate::ART.len()] = [const { Mutex::new(None) }; crate::ART.len()];
+
+fn decode(index: usize) -> Result<Art> {
+    // Embedded RGB8 files are decoded once on first use. Only the GPU copy persists.
+    let invalid = |_| windows::core::Error::from(E_INVALIDARG);
+    let mut reader = png::Decoder::new(std::io::Cursor::new(crate::ART[index]))
+        .read_info().map_err(invalid)?;
+    let mut rgb = vec![0; reader.output_buffer_size().ok_or(E_INVALIDARG)?];
+    let info = reader.next_frame(&mut rgb).map_err(invalid)?;
+    if info.color_type != png::ColorType::Rgb || info.bit_depth != png::BitDepth::Eight {
+        return Err(E_INVALIDARG.into());
+    }
+    let mut rgba: Vec<_> = rgb.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect();
+    if index == 0 {
+        // Mark the blue sky and the three original clouds for separate scrolling.
+        for (i, px) in rgba.iter_mut().enumerate() {
+            let (x, y) = (i % info.width as usize, i / info.width as usize);
+            let sky = px[0] < 105 && px[1] > 94 && px[2] > 195 && px[2].saturating_sub(px[1]) > 43;
+            let cloud = y < 218 && !(630..1170).contains(&x);
+            if sky || cloud { px[3] = 0; }
+        }
+    }
+    if index == 1 {
+        mark_sunset_parts(&mut rgba, info.width as usize);
+    }
+    if index == 2 {
+        mark_travellers(&mut rgba, info.width as usize);
+    }
+    Ok((info.width, info.height, rgba))
+}
+
 impl Gpu {
     pub fn new(extra: D3D11_CREATE_DEVICE_FLAG) -> Result<Self> {
         unsafe {
@@ -164,8 +327,8 @@ impl Gpu {
 
             let mut vertex = None;
             device.CreateVertexShader(include_bytes!(concat!(env!("OUT_DIR"), "/vs_main.cso")), None, Some(&mut vertex))?;
-            let mut clock = None;
-            device.CreatePixelShader(include_bytes!(concat!(env!("OUT_DIR"), "/clock.cso")), None, Some(&mut clock))?;
+            let mut sprite = None;
+            device.CreatePixelShader(include_bytes!(concat!(env!("OUT_DIR"), "/sprite.cso")), None, Some(&mut sprite))?;
             let mut blend = D3D11_BLEND_DESC::default();
             blend.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
                 BlendEnable: true.into(),
@@ -179,23 +342,24 @@ impl Gpu {
             };
             let mut over = None;
             device.CreateBlendState(&blend, Some(&mut over))?;
-            let mut constants = None;
-            device.CreateBuffer(
-                &D3D11_BUFFER_DESC {
-                    ByteWidth: size_of::<Frame>() as u32,
+            let buffer = |bytes: usize| {
+                let desc = D3D11_BUFFER_DESC {
+                    ByteWidth: bytes as u32,
                     Usage: D3D11_USAGE_DEFAULT,
                     BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
                     ..Default::default()
-                },
-                None,
-                Some(&mut constants),
-            )?;
-            let text = crate::Settings::name();
+                };
+                let mut made = None;
+                device.CreateBuffer(&desc, None, Some(&mut made)).map(|_| made.unwrap())
+            };
+            let constants = buffer(size_of::<Frame>())?;
+            let sprite_constants = buffer(size_of::<Sprite>())?;
+            let text: String = crate::Settings::name().chars().take(20).collect();
             let name = Self::text_view(&device, crate::name::picture(&text));
             let signature = Self::text_view(&device, crate::name::signature(&text));
             let apart = Self::text_view(&device, crate::name::letters_apart(&text));
             let s_shape = text.starts_with(['S', 's']);
-            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: Default::default(), artwork: Default::default(), clock: clock.unwrap(), over: over.unwrap(), constants: constants.unwrap() })
+            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: Default::default(), artwork: Default::default(), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
         }
     }
 
@@ -223,45 +387,29 @@ impl Gpu {
         if let Some(view) = slot.get() {
             return Ok(view.clone());
         }
-        // Embedded RGB8 files are decoded once on first use. Only the GPU copy persists.
-        let invalid = |_| windows::core::Error::from(E_INVALIDARG);
-        let mut reader = png::Decoder::new(std::io::Cursor::new(crate::ART[index]))
-            .read_info().map_err(invalid)?;
-        let mut rgb = vec![0; reader.output_buffer_size().ok_or(E_INVALIDARG)?];
-        let info = reader.next_frame(&mut rgb).map_err(invalid)?;
-        if info.color_type != png::ColorType::Rgb || info.bit_depth != png::BitDepth::Eight {
-            return Err(E_INVALIDARG.into());
-        }
-        let mut rgba: Vec<_> = rgb.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect();
-        if index == 0 {
-            // Mark the blue sky and the three original clouds for separate scrolling.
-            for (i, px) in rgba.iter_mut().enumerate() {
-                let (x, y) = (i % info.width as usize, i / info.width as usize);
-                let sky = px[0] < 105 && px[1] > 94 && px[2] > 195 && px[2].saturating_sub(px[1]) > 43;
-                let cloud = y < 218 && !(630..1170).contains(&x);
-                if sky || cloud { px[3] = 0; }
-            }
-        }
-        if index == 1 {
-            mark_sunset_parts(&mut rgba, info.width as usize);
-        }
-        if index == 2 {
-            mark_travellers(&mut rgba, info.width as usize);
-        }
+        let (width, height, rgba) = match DECODED[index].lock().ok().and_then(|mut d| d.take()) {
+            Some(art) => art,
+            None => decode(index)?,
+        };
         let desc = D3D11_TEXTURE2D_DESC {
-            Width: info.width, Height: info.height, MipLevels: 1, ArraySize: 1,
+            Width: width, Height: height, MipLevels: 1, ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             ..Default::default()
         };
         let data = D3D11_SUBRESOURCE_DATA {
-            pSysMem: rgba.as_ptr().cast(), SysMemPitch: info.width * 4, SysMemSlicePitch: 0,
+            pSysMem: rgba.as_ptr().cast(), SysMemPitch: width * 4, SysMemSlicePitch: 0,
         };
         let (mut texture, mut view) = (None, None);
         unsafe {
             self.device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
             self.device.CreateShaderResourceView(&texture.unwrap(), None, Some(&mut view))?;
+        }
+        if self.hand_over {
+            if let Ok(mut place) = DECODED[index].lock() {
+                *place = Some((width, height, rgba));
+            }
         }
         let view = view.unwrap();
         let _ = slot.set(view.clone());
@@ -269,6 +417,14 @@ impl Gpu {
     }
 
     pub fn draw_scene(&self, target: &ID3D11RenderTargetView, size: (u32, u32), scene: usize, time: f32) -> Result<()> {
+        self.draw_rows(target, size, scene, time, None)
+    }
+
+    /// Draws a scene, or only the rows inside `strip`: large scenes can then be spread over several frames.
+    pub fn draw_rows(
+        &self, target: &ID3D11RenderTargetView, size: (u32, u32), scene: usize, time: f32,
+        strip: Option<(&ID3D11RasterizerState, RECT)>,
+    ) -> Result<()> {
         let shader = self.scenes[scene].get_or_init(|| {
             let mut shader = None;
             // Only fails if the GPU was lost, and then the next Present reports it.
@@ -276,7 +432,7 @@ impl Gpu {
             shader
         });
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let index = scene.checked_sub(crate::FIRST_ART).filter(|&i| i < crate::ART.len());
+        let index = crate::ART_SCENES.iter().position(|&id| id == scene);
         let art = index.map(|i| self.artwork_view(i)).transpose()?;
         let frame = Frame { res: [w, h], time, pad: index.unwrap_or(self.s_shape as usize) as f32 };
         let c = &self.context;
@@ -290,91 +446,238 @@ impl Gpu {
             c.PSSetShader(shader.as_ref(), None);
             c.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
             c.OMSetBlendState(None, None, u32::MAX);
+            if let Some((state, rows)) = &strip {
+                c.RSSetState(*state);
+                c.RSSetScissorRects(Some(&[*rows]));
+            }
             c.Draw(3, 0);
+            if strip.is_some() {
+                c.RSSetState(None);
+            }
         }
         Ok(())
     }
 
-    /// Copies the clock over the scene that was just drawn.
-    fn draw_clock(&self, view: &ID3D11ShaderResourceView, at: (u32, u32), size: (u32, u32)) {
-        let (x, y) = (at.0 as f32, at.1 as f32);
-        let frame = Frame { res: [x, y], time: 0.0, pad: 0.0 };
-        let c = &self.context;
+    /// What the app's window needs on top. The wallpaper process never loads it.
+    pub fn interface(&self) -> Result<WindowLook> {
         unsafe {
-            c.UpdateSubresource(&self.constants, 0, None, (&frame as *const Frame).cast(), 0, 0);
+            let shader = |code: &[u8]| {
+                let mut shader = None;
+                self.device.CreatePixelShader(code, None, Some(&mut shader)).map(|_| shader.unwrap())
+            };
+            let mut constants = None;
+            self.device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: size_of::<Panel>() as u32,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut constants),
+            )?;
+            let mut strips = None;
+            self.device.CreateRasterizerState(
+                &D3D11_RASTERIZER_DESC {
+                    FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE,
+                    ScissorEnable: true.into(), DepthClipEnable: true.into(), ..Default::default()
+                },
+                Some(&mut strips),
+            )?;
+            Ok(WindowLook {
+                shaders: [
+                    shader(include_bytes!(concat!(env!("OUT_DIR"), "/panel.cso")))?,
+                    shader(include_bytes!(concat!(env!("OUT_DIR"), "/soften.cso")))?,
+                    shader(include_bytes!(concat!(env!("OUT_DIR"), "/ambient.cso")))?,
+                    shader(include_bytes!(concat!(env!("OUT_DIR"), "/emblem.cso")))?,
+                ],
+                constants: constants.unwrap(),
+                strips: strips.unwrap(),
+            })
+        }
+    }
+
+    /// Draws one picture of the app's window. `margin` is how far its shadow and glow reach outside it.
+    pub fn draw_panel(
+        &self, with: &WindowLook, look: Look, target: &ID3D11RenderTargetView, image: &ID3D11ShaderResourceView,
+        panel: &Panel, margin: f32,
+    ) {
+        let c = &self.context;
+        let [x, y, w, h] = panel.bounds;
+        unsafe {
+            c.UpdateSubresource(&with.constants, 0, None, (panel as *const Panel).cast(), 0, 0);
+            c.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             c.RSSetViewports(Some(&[D3D11_VIEWPORT {
-                TopLeftX: x,
-                TopLeftY: y,
-                Width: size.0 as f32,
-                Height: size.1 as f32,
-                MinDepth: 0.0,
-                MaxDepth: 1.0,
+                TopLeftX: (x - margin).floor(), TopLeftY: (y - margin).floor(),
+                Width: (w + 2.0 * margin).ceil() + 1.0, Height: (h + 2.0 * margin).ceil() + 1.0,
+                MinDepth: 0.0, MaxDepth: 1.0,
             }]));
-            c.PSSetShader(&self.clock, None);
-            c.PSSetShaderResources(0, Some(&[Some(view.clone())]));
+            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c.VSSetShader(&self.vertex, None);
+            c.PSSetShader(&with.shaders[look as usize], None);
+            c.PSSetShaderResources(0, Some(&[Some(image.clone())]));
+            c.PSSetConstantBuffers(0, Some(&[Some(with.constants.clone())]));
             c.OMSetBlendState(&self.over, None, u32::MAX);
             c.Draw(3, 0);
         }
+    }
+
+    /// Hands a layer of a widget to the graphics card.
+    pub fn layer(&self, image: &clock::Image) -> Result<ID3D11ShaderResourceView> {
+        let size = (image.w as u32, image.h as u32);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size.0,
+            Height: size.1,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_IMMUTABLE,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let data = D3D11_SUBRESOURCE_DATA { pSysMem: image.px.as_ptr().cast(), SysMemPitch: size.0 * 4, SysMemSlicePitch: 0 };
+        let (mut texture, mut view) = (None, None);
+        unsafe {
+            self.device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
+            self.device.CreateShaderResourceView(&texture.unwrap(), None, Some(&mut view))?;
+        }
+        Ok(view.unwrap())
+    }
+
+    /// Draws such a layer over what is on the target, inside this area (left, top, right, bottom).
+    pub fn draw_layer(&self, view: &ID3D11ShaderResourceView, area: [f32; 4], sprite: &Sprite) {
+        if sprite.alpha < 0.004 {
+            return;
+        }
+        let (x, y) = (area[0].floor(), area[1].floor());
+        let c = &self.context;
+        unsafe {
+            c.UpdateSubresource(&self.sprite_constants, 0, None, (sprite as *const Sprite).cast(), 0, 0);
+            c.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: x,
+                TopLeftY: y,
+                Width: area[2].ceil() - x + 1.0,
+                Height: area[3].ceil() - y + 1.0,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
+            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c.VSSetShader(&self.vertex, None);
+            c.PSSetShader(&self.sprite, None);
+            c.PSSetShaderResources(0, Some(&[Some(view.clone())]));
+            c.PSSetConstantBuffers(0, Some(&[Some(self.sprite_constants.clone())]));
+            c.OMSetBlendState(&self.over, None, u32::MAX);
+            c.Draw(3, 0);
+        }
+    }
+
+    /// Something to draw in, and the same as a picture.
+    pub fn canvas(&self, size: (u32, u32)) -> Result<(ID3D11RenderTargetView, ID3D11ShaderResourceView)> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size.0, Height: size.1, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+            ..Default::default()
+        };
+        let (mut texture, mut target, mut view) = (None, None, None);
+        unsafe {
+            self.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+            let texture = texture.unwrap();
+            self.device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
+            self.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
+        }
+        Ok((target.unwrap(), view.unwrap()))
+    }
+
+    /// A picture that covers the target.
+    fn draw_cover(&self, view: &ID3D11ShaderResourceView, size: (u32, u32), alpha: f32) {
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        self.draw_layer(view, [0.0, 0.0, w, h], &Sprite {
+            turn: [1.0, 0.0, 0.0, 1.0], middle: [w / 2.0, h / 2.0], size: [w, h], part: [0.0, 0.0, 1.0, 1.0],
+            alpha, shine: -9.0, wave: 0.0, wave_length: 1.0, phase: 0.0, soft: 1.0, unused: [0.0; 2],
+        });
     }
 }
 
 pub struct Renderer {
     gpu: Gpu,
     surfaces: Vec<Surface>,
-    clock: Clock,
+    /// The monitor with the widgets.
+    main: usize,
+    show: Show,
+    timer: usage::GpuTimer,
+    meter: usage::Meter,
+    /// The scene that is measured, if its use of the PC is shown.
+    measured: Option<usize>,
+    /// The scene that was drawn last, and pictures of the one before it while that fades away.
+    scene: Option<usize>,
+    before: Vec<Option<ID3D11ShaderResourceView>>,
+    faded: f32,
+    /// How far the first wallpaper has appeared over the one of Windows, from 0 to 1.
+    here: f32,
 }
 
-/// The current clock picture, on the monitor `main`.
-#[derive(Default)]
-struct Clock {
-    key: Option<clock::Key>,
-    main: usize,
-    picture: Option<(ID3D11ShaderResourceView, (u32, u32), (u32, u32))>, // image, corner, size
-}
+/// How long one wallpaper takes to become another, in seconds.
+const FADE: f32 = 0.8;
 
 impl Renderer {
-    pub fn new(quality: u32) -> Result<Self> {
+    /// `first`: nothing was on the desktop yet, so the wallpaper fades in.
+    pub fn new(quality: u32, first: bool) -> Result<Self> {
+        let here = if first && shell::animations() { 0.0 } else { 1.0 };
         let desktop = shell::find_desktop()?;
         let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
         let surfaces = shell::monitors()
             .into_iter()
-            .map(|m| Surface::new(&gpu.factory, &gpu.device, &desktop, m, quality))
+            .map(|m| Surface::new(&gpu.factory, &gpu.device, &desktop, m, quality, here))
             .collect::<Result<Vec<_>>>()?;
         // The main monitor is the one at the origin.
         let main = surfaces.iter().position(|s| s.monitor.left == 0 && s.monitor.top == 0).unwrap_or(0);
-        Ok(Renderer { gpu, surfaces, clock: Clock { main, ..Default::default() } })
+        let size = surfaces.get(main).map_or((1, 1), |s| s.size);
+        let mut show = Show::new(size, widgets::free(size));
+        show.still = !shell::animations();
+        Ok(Renderer {
+            timer: usage::GpuTimer::new(&gpu.device), meter: usage::Meter::new(), measured: None,
+            gpu, surfaces, main, show, scene: None, before: Vec::new(), faded: FADE, here,
+        })
     }
 
-    /// Draws a new clock picture if the minute or a setting has changed; returns whether it did.
-    pub fn update_clock(&mut self, settings: &Settings) -> Result<bool> {
-        let key = clock::key(settings);
-        if self.clock.key == Some(key) || self.surfaces.is_empty() {
+    /// Paints what changed on the widgets, and measures the PC while that is shown. Returns whether there is something
+    /// new to see. `moving`: the wallpaper was drawn all the time since the last call.
+    pub fn update_widgets(&mut self, settings: &Settings, moving: bool) -> Result<bool> {
+        if self.surfaces.is_empty() {
             return Ok(false);
         }
-        self.clock.key = Some(key);
-        self.clock.picture = None;
-        if let Some((image, at)) = clock::place(settings, self.surfaces[self.clock.main].size)? {
-            let size = (image.w as u32, image.h as u32);
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: size.0,
-                Height: size.1,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Usage: D3D11_USAGE_IMMUTABLE,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                ..Default::default()
-            };
-            let data = D3D11_SUBRESOURCE_DATA { pSysMem: image.px.as_ptr().cast(), SysMemPitch: size.0 * 4, SysMemSlicePitch: 0 };
-            let (mut texture, mut view) = (None, None);
-            unsafe {
-                self.gpu.device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
-                self.gpu.device.CreateShaderResourceView(&texture.unwrap(), None, Some(&mut view))?;
-            }
-            self.clock.picture = Some((view.unwrap(), at, size));
+        let scene = settings.scene;
+        let wanted = (settings.widgets && settings.bars >> scene & 1 != 0).then_some(scene);
+        if self.measured != wanted {
+            self.measured = wanted;
+            self.meter.reading = None; // that was another scene's
+            self.meter.restart(&mut self.timer);
+        } else if wanted.is_some() && moving {
+            self.meter.update(&mut self.timer);
+        } else if wanted.is_some() {
+            self.meter.restart(&mut self.timer);
         }
-        Ok(true)
+        self.show.free = widgets::free(self.show.size);
+        self.poll_widgets(settings)
+    }
+
+    /// Takes over what was painted since.
+    pub fn poll_widgets(&mut self, settings: &Settings) -> Result<bool> {
+        let mut want = widgets::Want::new(settings, Show::unit(self.show.size), self.meter.reading);
+        want.measured();
+        self.show.update(&self.gpu, settings, want)
+    }
+
+    /// Whether widgets are being painted.
+    pub fn busy(&self) -> bool {
+        self.show.busy()
+    }
+
+    /// Whether something happens that deserves more pictures a second than a wallpaper needs.
+    pub fn lively(&self) -> bool {
+        self.faded < FADE || self.here < 1.0 || self.show.lively()
     }
 
     /// Returns whether any monitor needs drawing.
@@ -396,15 +699,57 @@ impl Renderer {
         }
     }
 
-    /// Draws the monitors that can be seen, or with `all` every one of them.
-    pub fn draw(&self, scene: usize, time: f32, all: bool) -> Result<()> {
+    /// Draws the monitors that can be seen, or with `all` every one of them, `passed` seconds after the last time.
+    pub fn draw(&mut self, settings: &Settings, time: f32, passed: f32, all: bool) -> Result<()> {
+        let scene = settings.scene;
+        let now = clock::Now::get(settings);
+        if let Some(old) = self.scene.filter(|&old| old != scene && !self.show.still) {
+            self.before = self.surfaces.iter().enumerate().map(|(i, s)| {
+                if !s.visible {
+                    return None;
+                }
+                let (target, view) = self.gpu.canvas(s.size).ok()?;
+                self.gpu.draw_scene(&target, s.size, old, time).ok()?;
+                if i == self.main {
+                    self.show.draw(&self.gpu, old, &now, Lens::default());
+                }
+                Some(view)
+            }).collect();
+            self.faded = 0.0;
+        } else {
+            self.faded = (self.faded + passed).min(FADE);
+        }
+        self.scene = Some(scene);
+        if self.faded >= FADE {
+            self.before.clear();
+        }
+        self.show.step(passed);
+        let appearing = self.here < 1.0;
+        if appearing {
+            // Together with the widgets, which take a moment to be painted. At once if nobody can see it.
+            let seen = self.surfaces.iter().any(|s| s.visible);
+            self.here = if !seen { 1.0 } else if self.show.busy() { 0.0 } else { (self.here + passed.min(0.05) / FADE).min(1.0) };
+        }
         unsafe {
             for (i, s) in self.surfaces.iter().enumerate().filter(|(_, s)| all || s.visible) {
+                if self.measured.is_some() {
+                    self.timer.begin(&self.gpu.context);
+                }
                 self.gpu.draw_scene(&s.target, s.size, scene, time)?;
-                if let Some((view, at, size)) = self.clock.picture.as_ref().filter(|_| i == self.clock.main) {
-                    self.gpu.draw_clock(view, *at, *size);
+                if i == self.main {
+                    self.show.draw(&self.gpu, scene, &now, Lens::default());
+                }
+                if let Some(Some(before)) = self.before.get(i) {
+                    let t = self.faded / FADE;
+                    self.gpu.draw_cover(before, s.size, 1.0 - t * t * (3.0 - 2.0 * t));
+                }
+                if self.measured.is_some() {
+                    self.timer.end(&self.gpu.context);
                 }
                 s.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+                if appearing {
+                    shell::set_solid(s.hwnd, self.here * self.here * (3.0 - 2.0 * self.here));
+                }
                 if !IsWindow(s.hwnd).as_bool() {
                     return Err(E_FAIL.into());
                 }
@@ -425,7 +770,7 @@ extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 
 impl Surface {
     fn new(
-        factory: &IDXGIFactory6, device: &ID3D11Device, desktop: &shell::Desktop, monitor: RECT, quality: u32,
+        factory: &IDXGIFactory6, device: &ID3D11Device, desktop: &shell::Desktop, monitor: RECT, quality: u32, here: f32,
     ) -> Result<Self> {
         unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -438,7 +783,7 @@ impl Surface {
                 ..Default::default()
             });
             let (w, h) = (monitor.right - monitor.left, monitor.bottom - monitor.top);
-            let hwnd = shell::create_behind_icons(desktop, class, inst, &monitor)?;
+            let hwnd = shell::create_behind_icons(desktop, class, inst, &monitor, (here * 255.0) as u8)?;
 
             let size = ((w as u32 * quality / 100).max(8), (h as u32 * quality / 100).max(8));
             let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -497,13 +842,15 @@ fn artwork_matches_source_and_animates() -> Result<()> {
             gpu.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
             let staging = staging.unwrap();
             let mut start_frame = Vec::new();
-            let times: &[f32] = if i == 0 {
+            let times: &[f32] = if i == 3 {
+                &[0., 4., 6., 7., 9., 11., 13., 14., 16., 24., 30., 38., 40.]
+            } else if i == 0 {
                 &[0., 0.75, 4., 6.3, 7., 12., 16., 20., 24., 32., 39.5, 40.]
             } else if i == 2 {
                 &[0.0, 0.75, 11.25, 12.8, 24.0, 29.25, 35.0, 43.0, 57.8, 61.5, 75.0]
             } else { &[0.0, 0.75, 1.5, 2.25, 3.0] };
             for &time in times {
-                gpu.draw_scene(&target, (w, h), crate::FIRST_ART + i, time)?;
+                gpu.draw_scene(&target, (w, h), crate::ART_SCENES[i], time)?;
                 let mut changed = 0;
                 gpu.context.CopyResource(&staging, &texture);
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -514,7 +861,9 @@ fn artwork_matches_source_and_animates() -> Result<()> {
                     for (x, pixel) in row.chunks_exact(4).enumerate() {
                         let offset = (y as usize * w as usize + x) * 3;
                         let old = &mut rgb[offset..offset + 3];
-                        if time == 0.0 && i == 1 {
+                        // Crowfall starts with the Mangekyo active over the supplied eyes.
+                        let eye_area = x.abs_diff(1108) <= 72 && y.abs_diff(189) <= 58;
+                        if time == 0.0 && (i == 1 || (i == 3 && !eye_area)) {
                             assert_eq!(&pixel[..3], old, "scene {i}, ({x}, {y})");
                         } else if old.iter().zip(pixel).any(|(a,b)| a.abs_diff(*b) > 24) {
                             changed += 1;
@@ -526,7 +875,7 @@ fn artwork_matches_source_and_animates() -> Result<()> {
                 if i != 1 && time == 0.0 { start_frame = rgb.clone(); }
                 if time == 75.0 || time == 40.0 { assert!(rgb == start_frame, "visible loop seam"); }
                 if time > 0.0 {
-                    println!("{} at {time}s changed {changed} pixels", SCENES[crate::FIRST_ART + i].0);
+                    println!("{} at {time}s changed {changed} pixels", SCENES[crate::ART_SCENES[i]].0);
                     assert!(changed > 3000);
                 }
             }
@@ -535,10 +884,12 @@ fn artwork_matches_source_and_animates() -> Result<()> {
     Ok(())
 }
 
+#[cfg(extras)]
 #[test]
 #[ignore = "Manual preview requires FFmpeg"]
-fn render_journey() -> Result<()> { render_scene_preview(crate::FIRST_ART + 2) }
+fn render_journey() -> Result<()> { render_scene_preview(crate::ART_SCENES[2]) }
 
+#[cfg(extras)]
 #[test]
 #[ignore = "Manual preview requires FFmpeg"]
 fn render_quest() -> Result<()> {
@@ -546,38 +897,45 @@ fn render_quest() -> Result<()> {
     render_scene_preview(scene)
 }
 
+#[cfg(extras)]
 #[test]
 #[ignore = "Manual preview requires FFmpeg"]
-fn render_sunny() -> Result<()> { render_scene_preview(crate::FIRST_ART) }
+fn render_sunny() -> Result<()> { render_scene_preview(crate::ART_SCENES[0]) }
 
 #[test]
 #[ignore = "Manual preview requires FFmpeg"]
-fn render_blockbound() -> Result<()> { render_scene_preview(SCENES.len() - 2) }
+fn render_blockbound() -> Result<()> { render_scene_preview(SCENES.iter().position(|s| s.0 == "Blockbound").unwrap()) }
 
 #[test]
 #[ignore = "Manual preview requires FFmpeg"]
-fn render_pursuit() -> Result<()> { render_scene_preview(SCENES.len() - 1) }
+fn render_pursuit() -> Result<()> { render_scene_preview(SCENES.iter().position(|s| s.0 == "Midnight Pursuit").unwrap()) }
+
+#[cfg(extras)]
+#[test]
+#[ignore = "Manual preview requires FFmpeg"]
+fn render_crowfall() -> Result<()> { render_scene_preview(crate::ART_SCENES[3]) }
 
 #[cfg(test)]
 fn render_scene_preview(scene: usize) -> Result<()> {
     use std::io::Write;
     let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
     let quest = SCENES[scene].0 == "Pixel Quest";
-    let i = scene.saturating_sub(crate::FIRST_ART);
+    let i = crate::ART_SCENES.iter().position(|&id| id == scene).unwrap_or(usize::MAX);
+    let crowfall = SCENES[scene].0 == "Crowfall";
     let blocks = SCENES[scene].0 == "Blockbound";
     let pursuit = SCENES[scene].0 == "Midnight Pursuit";
     let ship = SCENES[scene].0 == "Thousand Sunny";
     let full = std::env::var_os(if ship { "FULL_SUNNY" } else { "FULL_JOURNEY" }).is_some();
-    let times = if pursuit { (0..480).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if blocks { (0..960).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if quest { (0..384).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if ship && !full {
+    let times = if pursuit { (0..480).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if blocks || crowfall { (0..960).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if quest { (0..384).map(|n| n as f32 / 24.).collect::<Vec<_>>() } else if ship && !full {
         vec![0.,1.2,2.5,3.5,4.5,5.7,6.18,6.55,7.15,8.4,11.,13.,15.,17.,19.,21.,23.,25.,27.,29.,31.,33.,35.,37.,39.96]
     } else if full { (0..if ship {960} else {1800}).map(|n| n as f32 / 24.).collect::<Vec<_>>() }
         else { vec![0., 12.8, 23., 28.5, 29., 29.25, 29.5, 30., 34., 36., 43., 50., 52., 56.5, 57.5, 57.9, 58.3, 58.65, 59., 74.96] };
-    let (w,h) = if quest { (1440,810) } else if ship {(1672,942)} else {(1280,720)};
+    let (w,h) = if crowfall { (1672,942) } else if quest { (1440,810) } else if ship {(1672,942)} else {(1280,720)};
     let dimensions = format!("{w}x{h}");
     let mut video = std::process::Command::new("ffmpeg")
         .args(["-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgba","-s",&dimensions,"-r","24","-i","-",
             "-pix_fmt","yuv420p","-crf","16","-preset","veryfast","-movflags","+faststart",
-            if quest { "Pixel-Quest.mp4" } else if blocks { "Blockbound.mp4" } else if pursuit { "Midnight-Pursuit.mp4" }
+            if crowfall { "Crowfall.mp4" } else if quest { "Pixel-Quest.mp4" } else if blocks { "Blockbound.mp4" } else if pursuit { "Midnight-Pursuit.mp4" }
             else if i==0 { if full { "Thousand-Sunny.mp4" } else { "target/sunny-check.mp4" } }
             else if full { "Moonlit-Forest.mp4" } else { "target/journey-check.mp4" }])
         .stdin(std::process::Stdio::piped()).spawn().unwrap();
@@ -615,5 +973,298 @@ fn render_scene_preview(scene: usize) -> Result<()> {
     }
     drop(writer);
     assert!(video.wait().unwrap().success());
+    Ok(())
+}
+
+/// How long the scenes hold up the window. Copy the test program to a new name first, or the driver remembers them.
+#[test]
+#[ignore]
+fn first_draw_times() -> Result<()> {
+    let start = std::time::Instant::now();
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_BGRA_SUPPORT)?;
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 480, Height: 270, MipLevels: 1, ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default()
+    };
+    let (mut texture, mut target) = (None, None);
+    unsafe {
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        gpu.device.CreateRenderTargetView(&texture.unwrap(), None, Some(&mut target))?;
+    }
+    let ready = prepare_scenes(0);
+    let mut drawn = [false; SCENES.len()];
+    while drawn.contains(&false) {
+        for i in 0..SCENES.len() {
+            if !drawn[i] && ready[i].load(Relaxed) {
+                let draw = std::time::Instant::now();
+                gpu.draw_scene(target.as_ref().unwrap(), (480, 270), i, 28.0)?;
+                unsafe { gpu.context.Flush() };
+                drawn[i] = true;
+                println!("{:>5} ms: {} held the window for {} ms", start.elapsed().as_millis(), SCENES[i].0, draw.elapsed().as_millis());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+/// Every wallpaper with its widgets, as pictures in target/widget-check. SAGE_SCENES picks some by name, SAGE_TIMES
+/// says after how many seconds (default 4), SAGE_SIZE which size of clock (0 to 2), SAGE_WIDE the width (default 1920).
+#[test]
+#[ignore = "Manual check of the widgets in front of each wallpaper"]
+fn render_widgets() -> Result<()> {
+    use std::io::Write;
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let var = |name: &str| std::env::var(name).ok();
+    let w = var("SAGE_WIDE").map_or(1920, |v| v.parse::<u32>().unwrap());
+    let size = (w, w * 9 / 16);
+    let folder = std::path::Path::new("target/widget-check");
+    std::fs::create_dir_all(folder).unwrap();
+    let names = var("SAGE_SCENES").unwrap_or_default();
+    let times: Vec<f32> = var("SAGE_TIMES").unwrap_or("4".into()).split(',').map(|t| t.parse().unwrap()).collect();
+    let (target, _) = gpu.canvas(size)?;
+    // SAGE_REEL: a video instead, with this many frames for each
+    let reel: Option<u32> = var("SAGE_REEL").map(|v| v.parse().unwrap());
+    let mut video = reel.map(|_| {
+        std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-framerate", "60", "-video_size", &format!("{}x{}", size.0, size.1), "-i", "-"])
+            .args(["-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", "target/widget-check/reel.mp4"])
+            .stdin(std::process::Stdio::piped()).spawn().unwrap()
+    });
+    let mut before: Vec<u8> = Vec::new();
+    for scene in 0..SCENES.len() {
+        if !names.is_empty() && !names.split(',').any(|n| n == SCENES[scene].0) {
+            continue;
+        }
+        let mut settings = Settings::load();
+        settings.scene = scene;
+        settings.clock_size = var("SAGE_SIZE").map_or(1, |v| v.parse().unwrap());
+        // As with a taskbar
+        let mut show = Show::new(size, [0, 0, size.0 as i32, size.1 as i32 - (48 * w / 1920) as i32]);
+        let reading = usage::Reading { gpu: Some(12.4), cpu: 1.6, memory: 0.5, megabytes: 48 };
+        let mut want = widgets::Want::new(&settings, Show::unit(size), Some(reading));
+        want.example();
+        let begin = std::time::Instant::now();
+        show.update(&gpu, &settings, want.clone())?;
+        show.finish(&gpu, &settings)?;
+        let ms = begin.elapsed().as_secs_f32() * 1000.0;
+        if let (Some(frames), Some(video)) = (reel, &mut video) {
+            for n in 0..frames {
+                show.step(1.0 / 60.0);
+                gpu.draw_scene(&target, size, scene, 40.0 + n as f32 / 60.0)?;
+                show.draw(&gpu, scene, &want.info.now, Lens::default());
+                let mut rgb = gpu.pixels(&target, size)?;
+                if n < 16 && !before.is_empty() {
+                    let part = (n as i32 + 1) * 15;
+                    rgb.iter_mut().zip(&before).for_each(|(new, &old)| *new = (old as i32 + (*new as i32 - old as i32) * part / 255) as u8);
+                }
+                video.stdin.as_mut().unwrap().write_all(&rgb).unwrap();
+                if n == frames - 1 {
+                    before = rgb;
+                }
+            }
+            continue;
+        }
+        let mut at = 0.0;
+        for &time in &times {
+            while at < time {
+                show.step(1.0 / 30.0);
+                at += 1.0 / 30.0;
+            }
+            gpu.draw_scene(&target, size, scene, 40.0 + time)?;
+            show.draw(&gpu, scene, &want.info.now, Lens::default());
+            gpu.save(&target, size, &folder.join(format!("{scene:02}-{}-{time}.png", SCENES[scene].0)))?;
+        }
+        println!("{scene:02} {} painted in {ms:.0} ms {:?}", SCENES[scene].0, show.areas().iter().map(|a| a.1.map(|v| v as i32)).collect::<Vec<_>>());
+    }
+    if let Some(mut video) = video {
+        drop(video.stdin.take());
+        video.wait().unwrap();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+impl Gpu {
+    fn save(&self, target: &ID3D11RenderTargetView, size: (u32, u32), path: &std::path::Path) -> Result<()> {
+        let mut e = png::Encoder::new(std::fs::File::create(path).unwrap(), size.0, size.1);
+        e.set_color(png::ColorType::Rgb);
+        e.set_compression(png::Compression::Fast);
+        e.write_header().unwrap().write_image_data(&self.pixels(target, size)?).unwrap();
+        Ok(())
+    }
+
+    fn pixels(&self, target: &ID3D11RenderTargetView, size: (u32, u32)) -> Result<Vec<u8>> {
+        unsafe {
+            let texture: ID3D11Texture2D = target.GetResource()?.cast()?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            texture.GetDesc(&mut desc);
+            (desc.BindFlags, desc.Usage, desc.CPUAccessFlags) = (0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32);
+            let mut staging = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let staging = staging.unwrap();
+            self.context.CopyResource(&staging, &texture);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            let mut rgb = Vec::new();
+            for y in 0..size.1 {
+                let row = std::slice::from_raw_parts(map.pData.cast::<u8>().add((y * map.RowPitch) as usize), size.0 as usize * 4);
+                rgb.extend(row.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]));
+            }
+            self.context.Unmap(&staging, 0);
+            Ok(rgb)
+        }
+    }
+}
+
+/// What the widgets add to each picture on the desktop, in time and memory.
+#[test]
+#[ignore = "Manual check of what the widgets cost"]
+fn cost_of_widgets() -> Result<()> {
+    use std::time::Instant;
+    use windows::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+    let private = || unsafe {
+        let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = std::mem::size_of_val(&c) as u32;
+        GetProcessMemoryInfo(GetCurrentProcess(), (&mut c as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), size).unwrap();
+        c.PrivateUsage as f32 / 1048576.0
+    };
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let size = (1920, 1080);
+    let (target, _) = gpu.canvas(size)?;
+    let (small, _) = gpu.canvas((8, 8))?;
+    let (mut worst, mut sum) = (0.0f32, 0.0);
+    for scene in 0..SCENES.len() {
+        let mut settings = Settings::load();
+        settings.scene = scene;
+        let mut show = Show::new(size, [0, 0, 1920, 1032]);
+        let mut want = widgets::Want::new(&settings, Show::unit(size), Some(usage::Reading { gpu: Some(12.4), cpu: 1.6, memory: 0.5, megabytes: 48 }));
+        want.example();
+        // Copying one small picture waits until the graphics card is done
+        let time = |with: Option<&mut Show>, now: &clock::Now| -> Result<f32> {
+            let mut all = Vec::new();
+            let mut with = with;
+            for n in 0..40 {
+                let begin = Instant::now();
+                gpu.draw_scene(&target, size, scene, 40.0 + n as f32 / 24.0)?;
+                if let Some(show) = &mut with {
+                    show.step(1.0 / 24.0);
+                    show.draw(&gpu, scene, now, Lens::default());
+                }
+                gpu.pixels(&small, (8, 8))?;
+                all.push(begin.elapsed().as_secs_f32() * 1000.0);
+            }
+            all.sort_by(f32::total_cmp);
+            Ok(all[all.len() / 2])
+        };
+        let now = want.info.now;
+        let bare = time(None, &now)?;
+        let before = private();
+        show.update(&gpu, &settings, want)?;
+        show.finish(&gpu, &settings)?;
+        let full = time(Some(&mut show), &now)?;
+        let more = full - bare;
+        println!("{scene:02} {:18} {bare:5.2} ms, widgets {more:+.2} ms, {:+.1} MB", SCENES[scene].0, private() - before);
+        worst = worst.max(more);
+        sum += more;
+    }
+    println!("widgets: {:.2} ms on average, {worst:.2} ms at most", sum / SCENES.len() as f32);
+    Ok(())
+}
+
+/// Bounded offscreen exercise for both the personal and share builds.
+/// Timing covers rendering and a synchronous readback, not presentation.
+#[test]
+#[ignore = "Manual Direct3D scene-switch stress test"]
+fn scene_switch_stress() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_BGRA_SUPPORT)?;
+    let mut desc = D3D11_TEXTURE2D_DESC {
+        Width: 1280, Height: 720, MipLevels: 1, ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default()
+    };
+    let (mut texture, mut target, mut staging) = (None, None, None);
+    unsafe {
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        let texture = texture.unwrap();
+        gpu.device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
+        let target = target.unwrap();
+        desc.BindFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+        let staging = staging.unwrap();
+        for round in 0..=3 {
+            let mut samples = Vec::new();
+            for sweep in 0..if round == 0 { 3 } else { 20 } {
+                for (i, (name, _)) in SCENES.iter().enumerate() {
+                    let start = Instant::now();
+                    let t = (round * 20 + sweep) as f32 * 1.37;
+                    gpu.context.ClearRenderTargetView(&target, &[0.; 4]);
+                    gpu.draw_scene(&target, (desc.Width, desc.Height), i, t)?;
+                    assert!(matches!(gpu.scenes[i].get(), Some(Some(_))), "{name} shader");
+                    gpu.context.CopyResource(&staging, &texture);
+                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                    gpu.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                    samples.push(start.elapsed().as_micros());
+                    let mut lit = false;
+                    for y in (0..desc.Height).step_by(24) {
+                        let row = mapped.pData.cast::<u8>().add((y * mapped.RowPitch) as usize);
+                        let bytes = std::slice::from_raw_parts(row, desc.Width as usize * 4);
+                        lit |= bytes.chunks_exact(4).step_by(24).any(|p| p[..3].iter().any(|&v| v > 8));
+                    }
+                    gpu.context.Unmap(&staging, 0);
+                    assert!(lit, "blank sample in {name} at {t}");
+                    std::thread::sleep(Duration::from_millis(16).saturating_sub(start.elapsed()));
+                }
+            }
+            samples.sort_unstable();
+            let n = samples.len();
+            println!("round={round} frames={n} median_us={} p95_us={} p99_us={}",
+                samples[n/2], samples[n*95/100], samples[n*99/100]);
+        }
+        gpu.device.GetDeviceRemovedReason()?;
+    }
+    Ok(())
+}
+
+/// Runs scenes as the wallpaper would, to compare the usage bars with Task Manager or Windows' performance counters.
+#[test]
+#[ignore = "Manual check of the usage readings"]
+fn usage_of_scenes() -> Result<()> {
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 1440, Height: 810, MipLevels: 1, ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default()
+    };
+    let (mut texture, mut target) = (None, None);
+    unsafe {
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        gpu.device.CreateRenderTargetView(&texture.unwrap(), None, Some(&mut target))?;
+    }
+    let (mut timer, mut meter) = (usage::GpuTimer::new(&gpu.device), usage::Meter::new());
+    println!("pid {}", std::process::id());
+    for scene in [0, 3, 12, 17] {
+        gpu.draw_scene(target.as_ref().unwrap(), (1440, 810), scene, 0.0)?;
+        meter.reading = None;
+        meter.restart(&mut timer);
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 9 {
+            timer.begin(&gpu.context);
+            gpu.draw_scene(target.as_ref().unwrap(), (1440, 810), scene, 20.0 + start.elapsed().as_secs_f32())?;
+            timer.end(&gpu.context);
+            unsafe { gpu.context.Flush() };
+            meter.update(&mut timer);
+            std::thread::sleep(std::time::Duration::from_millis(41));
+        }
+        println!("{} {:?}", SCENES[scene].0, meter.reading.unwrap());
+        assert!(meter.reading.unwrap().gpu.is_some());
+    }
     Ok(())
 }

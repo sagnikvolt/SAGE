@@ -1,7 +1,7 @@
 [package]
 name = "sage"
 description = "SAGE - Sagnik Advanced Graphics Engine"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 
 [features]
@@ -19,8 +19,8 @@ features = [
   "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dwm", "Foundation_Numerics", "Win32_Security",
-  "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry",
-  "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading",
+  "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry",
+  "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming",
   "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ]
 

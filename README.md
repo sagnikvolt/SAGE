@@ -18,8 +18,12 @@ To update, install the newer version over the old one; your settings stay. To re
 
 Click a scene and it is on your desktop. Close the gallery and only the light wallpaper process stays.
 
-- Clocks tab: "Match scene" gives every scene the clock designed for it. Or pick one style, or none, and set
-  position, size, 24-hour time and date.
+- Widgets tab: every wallpaper has its own clock, date, PC usage and battery, drawn to belong in that scene. One switch
+  shows or hides them all, and each has its own. PC usage is what SAGE itself is using, on a scale that magnifies small
+  numbers; it is switched on for each wallpaper, or for all at once.
+- "Move widgets" opens the wallpaper full screen, where you drag each widget anywhere. Each wallpaper remembers its own
+  places; "Put back" returns them.
+- Want another clock? Fourteen more styles are below, with the size and 12 or 24-hour time.
 - Tray icon: click to open the gallery, right-click for a quick menu.
 - Keyboard in the gallery: Tab or arrow keys to move, Enter to choose, Esc to close.
 - Drawing stops while windows cover the desktop, the PC is locked, or the display is off.
@@ -54,18 +58,21 @@ This makes `installer/SAGE-<version>.msi`. `python installer/store.py` makes the
 - `src/main.rs`: settings and the wallpaper process (`--background`)
 - `src/gallery.rs`: the gallery window
 - `src/gfx.rs`: Direct3D, shared by both
-- `src/clock.rs`: the clock styles, drawn once a minute
+- `src/widgets.rs`, `src/widgets/`: the widgets, one file for each wallpaper; `show.rs` moves them on the graphics card
+- `src/clock.rs`: the other clock styles, and the canvas that widgets are painted on
+- `src/usage.rs`: what the usage widget measures
 - `src/name.rs`: the letters for the hidden name
 - `src/shell.rs`: desktop, tray icon and start-up entry
 - `src/store.rs`: what differs in the Microsoft Store version
-- `src/scenes.hlsl`: the scenes, in the GPU's shader language
+- `src/scenes.hlsl`, `src/interface.hlsl`, `src/widgets.hlsl`: the scenes, the app's window and the widgets, in the GPU's shader language
 
 A few private scenes are not part of this code; `build.rs` leaves them out when their files are missing (`cfg(extras)`).
 
 ## Add a scene
 
 Write a pixel shader in `src/scenes.hlsl`, then list its name in `build.rs` and in `SCENES` in `src/main.rs`.
-In `src/clock.rs`, give it clock colours and a place in `LOOKS`, and a style in `MATCH`.
+In `src/clock.rs`, give it clock colours and a place in `LOOKS`. Its widgets are a file in `src/widgets/`, listed in `FACES`
+in `src/widgets.rs`; `night_train.rs` is a good one to start from.
 It appears in the gallery and the tray menu by itself.
 
 ## Contribute
