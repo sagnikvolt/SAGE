@@ -9,6 +9,8 @@ and no video decoder, which is where other tools spend their memory. The program
 
 - **60 to 75 MB of memory** while a wallpaper runs, widgets included. The download is 5 MB. Measured as the working
   set of version 0.2.0 at 1920 x 1080 on Windows 11; yours can differ a little with the screen and the graphics driver.
+- **Made for slower PCs too**: if the graphics card cannot keep up, SAGE lowers sharpness and smoothness by itself, and it
+  works without a usable graphics card.
 - **Stops drawing** while windows cover the desktop, the PC is locked or the display is off.
 - **Forty-five wallpapers, fourteen widgets each**, drawn to match: clock, calendar, notes, tasks, focus timer and more.
 - **Free and open**, with no account, adverts or tracking. See [PRIVACY.md](PRIVACY.md).

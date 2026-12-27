@@ -474,7 +474,11 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 
 /// Keeps the latest problem in a file.
 pub fn log(text: &str) {
-    let _ = fs::write(data_file("log"), format!("{text}\n"));
+    if cfg!(test) {
+        return println!("{text}");
+    }
+    let card = gfx::CARD.lock().map(|c| c.clone()).unwrap_or_default();
+    let _ = fs::write(data_file("log"), format!("{text}\nSAGE {}, graphics card: {card}\n", env!("CARGO_PKG_VERSION")));
 }
 
 /// Logs an error without repeating it on every retry.
@@ -517,9 +521,9 @@ fn run() -> Result<()> {
         }
         let _ = RegisterPowerSettingNotification(control, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
 
-        let timer = CreateWaitableTimerExW(
-            None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0,
-        )?;
+        // Windows before 1803 has only the plain kind
+        let make = |kind| CreateWaitableTimerExW(None, PCWSTR::null(), kind, TIMER_ALL_ACCESS.0);
+        let timer = make(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION).or_else(|_| make(0))?;
 
         let mut renderer: Option<gfx::Renderer> = None;
         let mut period = 0;
@@ -654,7 +658,18 @@ fn run() -> Result<()> {
             }
             // A change of wallpaper or widget runs smoothly, whatever the usual rate is
             let lively = renderer.as_ref().is_some_and(|r| r.lively());
-            let wanted = if drawing { 1000 / FPS[settings.fps].max(if lively { 60 } else { 0 }) } else { CHECK_MS };
+            let mut fps = FPS[settings.fps];
+            if let Some(r) = renderer.as_mut().filter(|_| drawing) {
+                match r.keep_up(fps) {
+                    Ok(n) => fps = n,
+                    Err(e) => {
+                        log_once(&e, &mut last_error);
+                        renderer = None;
+                        drawing = false;
+                    }
+                }
+            }
+            let wanted = if drawing { 1000 / fps.max(if lively { 60 } else { 0 }) } else { CHECK_MS };
             if wanted != period {
                 period = wanted;
                 set_timer(timer, period)?;
@@ -705,7 +720,9 @@ fn main() {
     // Opened normally this is the gallery; the gallery starts the wallpaper as a second process.
     let background = std::env::args().any(|a| a == shell::BACKGROUND) || store::started_at_sign_in();
     if let Err(e) = if background { run() } else { gallery::run() } {
-        let text: Vec<u16> = format!("{e}\0").encode_utf16().collect();
+        log(&format!("{e:?}"));
+        let text = format!("SAGE could not start on this PC. Updating Windows and the graphics driver usually helps.\n\n{e}\0");
+        let text: Vec<u16> = text.encode_utf16().collect();
         unsafe { MessageBoxW(None, PCWSTR(text.as_ptr()), w!("SAGE"), MB_ICONERROR) };
     }
 }

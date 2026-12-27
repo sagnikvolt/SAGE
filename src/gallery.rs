@@ -49,6 +49,39 @@ const TOP: f32 = 52.0;
 /// While something moves the window follows the screen; the wallpapers in it need no more than this.
 const SCENE_SECONDS: f32 = 1.0 / 30.0;
 
+/// How hard the graphics card works on the wallpapers in this window. If they are too much for it they move less often,
+/// so that the window itself stays quick.
+struct Effort {
+    timer: crate::usage::GpuTimer,
+    since: f32,
+    /// How many times longer a picture stays than it should.
+    slower: f32,
+    /// Whether the large view has fewer pixels.
+    small: bool,
+}
+
+impl Effort {
+    fn follow(&mut self, wall: f32) {
+        let seconds = wall - self.since;
+        if seconds < 0.5 {
+            return;
+        }
+        self.since = wall;
+        match self.timer.take(seconds) {
+            Some(busy) if busy > 0.5 => {
+                self.slower = (self.slower * if busy > 1.0 { 4.0 } else { 2.0 }).min(32.0);
+                self.small |= self.slower > 2.0;
+            }
+            Some(busy) if busy < 0.15 => self.slower = (self.slower / 2.0).max(1.0),
+            _ => {}
+        }
+    }
+
+    fn seconds(&self) -> f32 {
+        SCENE_SECONDS * self.slower
+    }
+}
+
 const PANEL: u32 = 0x14171D;
 const TEXT: u32 = 0xF6F8FB;
 const MUTED: u32 = 0xBCC4D0;
@@ -310,6 +343,7 @@ struct App {
     growing: Option<Growing>,
     glow: Surface,
     glowed: Option<f32>,
+    effort: Effort,
     panels: Vec<frame::Piece>, // what this frame shows, from back to front
     on_top: Option<frame::Piece>,
 
@@ -416,6 +450,7 @@ impl App {
             let dc = D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); // the background moves
             let desc = DXGI_SWAP_CHAIN_DESC1 { Flags: WAITABLE.0 as u32, ..swap_chain_desc() };
+            let effort = Effort { timer: crate::usage::GpuTimer::new(&gpu.device), since: 0.0, slower: 1.0, small: false };
             let swap: IDXGISwapChain2 = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?.cast()?;
             swap.SetMaximumFrameLatency(1)?;
 
@@ -434,6 +469,7 @@ impl App {
                 hero: None,
                 growing: None,
                 glowed: None,
+                effort,
                 panels: Vec::new(),
                 on_top: None,
                 tab: Tab::Scenes,

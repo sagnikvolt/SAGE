@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[repr(C)]
@@ -25,7 +26,7 @@ struct Surface {
     monitor: RECT,
     size: (u32, u32),
     swap: IDXGISwapChain1,
-    target: ID3D11RenderTargetView,
+    target: Option<ID3D11RenderTargetView>,
     visible: bool,
 }
 
@@ -37,6 +38,9 @@ impl Drop for Surface {
     }
 }
 
+/// The name of the graphics card that is used, for the log.
+pub static CARD: Mutex<String> = Mutex::new(String::new());
+
 /// Which scenes `prepare_scenes` has finished.
 pub type Ready = Arc<[AtomicBool; SCENES.len()]>;
 
@@ -45,10 +49,14 @@ pub type Ready = Arc<[AtomicBool; SCENES.len()]>;
 pub fn prepare_scenes(order: Vec<usize>) -> Ready {
     let ready: Ready = Arc::new([const { AtomicBool::new(false) }; SCENES.len()]);
     let (next, order) = (Arc::new(AtomicUsize::new(0)), Arc::new(order));
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
+    // Each has a graphics device of its own, which takes memory
+    let most = if usage::total_memory() < 6 << 30 { 1 } else { 4 };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, most);
     for _ in 0..threads {
         let (ready, next, order) = (ready.clone(), next.clone(), order.clone());
         std::thread::spawn(move || {
+            // On a small processor the window and everything else go first
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
             let device = || -> Result<_> {
                 let mut gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
                 gpu.hand_over = true;
@@ -160,7 +168,7 @@ pub struct Sprite {
 
 /// A device on the low-power GPU, able to draw any scene. Used by the wallpaper and the gallery.
 pub struct Gpu {
-    pub factory: IDXGIFactory6,
+    pub factory: IDXGIFactory2,
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
     vertex: ID3D11VertexShader,
@@ -311,22 +319,54 @@ fn decode(index: usize) -> Result<Art> {
 impl Gpu {
     pub fn new(extra: D3D11_CREATE_DEVICE_FLAG) -> Result<Self> {
         unsafe {
-            let factory: IDXGIFactory6 = CreateDXGIFactory1()?;
-            // The integrated GPU: it drives the panel, and the discrete one can stay asleep.
-            let adapter: IDXGIAdapter1 = factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)?;
-            let (mut device, mut context) = (None, None);
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                None,
-                D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS | extra,
-                Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0]),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let (device, context) = (device.unwrap(), context.unwrap());
+            let factory: IDXGIFactory2 = CreateDXGIFactory1()?;
+            // Sorts the cards by power; Windows before 1803 cannot
+            let sorted = factory.cast::<IDXGIFactory6>().ok();
+            let levels = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+            let old = cfg!(test) && std::env::var_os("SAGE_OLD_GPU").is_some(); // as a card from 2007
+            let start = |adapter: Option<&IDXGIAdapter>, flags: D3D11_CREATE_DEVICE_FLAG| -> Result<_> {
+                let (mut device, mut context) = (None, None);
+                D3D11CreateDevice(
+                    adapter,
+                    if adapter.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_WARP },
+                    None,
+                    flags | extra,
+                    Some(&levels[if old { 2 } else { 0 }..]),
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )?;
+                Ok((device.unwrap(), context.unwrap()))
+            };
+            let usual = D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+            // The integrated GPU first: it drives the panel, and the discrete one can stay asleep. An old one may be too
+            // simple or its driver broken, so then the others get their turn, and last the processor draws.
+            let mut made = None;
+            let hardware = !cfg!(test) || std::env::var_os("SAGE_NO_GPU").is_none();
+            for i in (0..8).take_while(|_| hardware) {
+                let adapter = match &sorted {
+                    Some(f) => f.EnumAdapterByGpuPreference::<IDXGIAdapter>(i, DXGI_GPU_PREFERENCE_MINIMUM_POWER),
+                    None => factory.EnumAdapters(i),
+                };
+                let Ok(adapter) = adapter else { break };
+                // Some older drivers refuse the second flag
+                made = start(Some(&adapter), usual).or_else(|_| start(Some(&adapter), D3D11_CREATE_DEVICE_SINGLETHREADED)).ok();
+                if made.is_some() {
+                    if let Ok(d) = adapter.GetDesc() {
+                        let name = String::from_utf16_lossy(&d.Description);
+                        *CARD.lock().unwrap() = name.trim_end_matches('\0').to_string();
+                    }
+                    break;
+                }
+            }
+            let (device, context) = match made {
+                Some(made) => made,
+                None => {
+                    *CARD.lock().unwrap() = "none that can be used, the processor draws".to_string();
+                    start(None, D3D11_CREATE_DEVICE_SINGLETHREADED)?
+                }
+            };
             device.cast::<IDXGIDevice1>()?.SetMaximumFrameLatency(1)?;
 
             let mut vertex = None;
@@ -628,12 +668,51 @@ pub struct Renderer {
     covered: bool,
     /// The scene that is measured, if its use of the PC is shown.
     measured: Option<usize>,
+    /// The sharpness that was chosen, and what this PC can do of it.
+    quality: u32,
+    pace: Pace,
+    /// Since when it has been too much.
+    strained: Option<std::time::Instant>,
     /// The scene that was drawn last, and pictures of the one before it while that fades away.
     scene: Option<usize>,
     before: Vec<Option<ID3D11ShaderResourceView>>,
     faded: f32,
     /// How far the first wallpaper has appeared over the one of Windows, from 0 to 1.
     here: f32,
+}
+
+/// How sharp and how smooth the wallpaper is drawn: as chosen, or less where the graphics card cannot keep up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pace {
+    pub quality: u32,
+    pub fps: u32,
+}
+
+/// The largest part of the graphics card's time that a wallpaper may take before it is drawn more simply, and the part
+/// it should take then. A card that is not busy runs slowly to save power, so a smaller part says little, and it gets
+/// `PATIENCE` seconds to speed up.
+const TOO_BUSY: f32 = 0.7;
+const PATIENCE: f32 = 2.5;
+const FINE: f32 = 0.45;
+
+impl Pace {
+    /// What to change to, if one picture takes `seconds` at `self`. Never more than what was `chosen`.
+    fn better(self, chosen: Pace, seconds: f32) -> Pace {
+        if seconds * self.fps as f32 <= TOO_BUSY {
+            return self;
+        }
+        let area = |quality: u32| (quality * quality) as f32;
+        let mut last = self;
+        // Fewer pictures are noticed less than blurred ones, down to a point
+        for (quality, fps) in [(100, 24), (75, 24), (75, 20), (50, 24), (50, 20), (50, 15), (35, 15), (25, 12)] {
+            let next = Pace { quality: quality.min(chosen.quality).min(self.quality), fps: fps.min(chosen.fps).min(self.fps) };
+            last = next;
+            if seconds * area(next.quality) / area(self.quality) * next.fps as f32 <= FINE {
+                break;
+            }
+        }
+        last
+    }
 }
 
 /// How long one wallpaper takes to become another, in seconds.
@@ -656,6 +735,7 @@ impl Renderer {
         show.still = !shell::animations();
         Ok(Renderer {
             timer: usage::GpuTimer::new(&gpu.device), meter: usage::Meter::new(), covered: false, measured: None,
+            quality, pace: Pace { quality, fps: u32::MAX }, strained: None,
             gpu, surfaces, main, show, scene: None, before: Vec::new(), faded: FADE, here,
         })
     }
@@ -690,6 +770,45 @@ impl Renderer {
             want.info.ms -= want.info.ms % 60_000; // nobody sees the seconds
         }
         self.show.update(&self.gpu, settings, want)
+    }
+
+    /// How many pictures a second to draw of the `chosen` ones. Draws more simply if this PC cannot keep up.
+    pub fn keep_up(&mut self, chosen: u32) -> Result<u32> {
+        let now = Pace { fps: self.pace.fps.min(chosen), ..self.pace };
+        let Some(seconds) = self.timer.picture().filter(|_| !self.lively()) else { return Ok(now.fps) };
+        // Every monitor gets a picture of its own
+        let shown = self.surfaces.iter().filter(|s| s.visible).count().max(1) as f32;
+        let next = now.better(Pace { quality: self.quality, fps: chosen }, seconds * shown);
+        if next == now {
+            self.strained = None;
+        } else if self.strained.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() < PATIENCE {
+            return Ok(now.fps);
+        } else {
+            self.strained = None;
+            crate::log(&format!("{:.0} ms for a picture, drawn at {}% and {} fps from now on", seconds * 1000.0, next.quality, next.fps));
+            self.pace.fps = next.fps;
+            self.set_quality(next.quality)?;
+            self.timer.forget();
+        }
+        Ok(next.fps)
+    }
+
+    fn set_quality(&mut self, quality: u32) -> Result<()> {
+        if quality == self.pace.quality {
+            return Ok(());
+        }
+        self.pace.quality = quality;
+        self.before.clear();
+        unsafe { self.gpu.context.ClearState() };
+        for s in &mut self.surfaces {
+            s.resize(&self.gpu.device, quality)?;
+        }
+        if let Some(s) = self.surfaces.get(self.main) {
+            let still = self.show.still;
+            self.show = Show::new(s.size, widgets::free(s.size));
+            self.show.still = still;
+        }
+        Ok(())
     }
 
     /// What a click at this point of the screen is meant for.
@@ -733,6 +852,13 @@ impl Renderer {
     pub fn draw(&mut self, settings: &Settings, time: f32, passed: f32, all: bool) -> Result<()> {
         let scene = settings.scene;
         let now = clock::Now::get(settings);
+        if self.scene != Some(scene) {
+            // Another scene may be easier to draw
+            self.pace.fps = u32::MAX;
+            self.strained = None;
+            self.set_quality(self.quality)?;
+            self.timer.forget();
+        }
         if let Some(old) = self.scene.filter(|&old| old != scene && !self.show.still) {
             self.before = self.surfaces.iter().enumerate().map(|(i, s)| {
                 if !s.visible {
@@ -762,10 +888,9 @@ impl Renderer {
         }
         unsafe {
             for (i, s) in self.surfaces.iter().enumerate().filter(|(_, s)| all || s.visible) {
-                if self.measured.is_some() {
-                    self.timer.begin(&self.gpu.context);
-                }
-                self.gpu.draw_scene(&s.target, s.size, scene, time)?;
+                self.timer.begin(&self.gpu.context);
+                let Some(target) = &s.target else { return Err(E_FAIL.into()) };
+                self.gpu.draw_scene(target, s.size, scene, time)?;
                 if i == self.main {
                     self.show.draw(&self.gpu, scene, &now, Lens::default());
                 }
@@ -773,9 +898,7 @@ impl Renderer {
                     let t = self.faded / FADE;
                     self.gpu.draw_cover(before, s.size, 1.0 - t * t * (3.0 - 2.0 * t));
                 }
-                if self.measured.is_some() {
-                    self.timer.end(&self.gpu.context);
-                }
+                self.timer.end(&self.gpu.context);
                 s.swap.Present(1, DXGI_PRESENT(0)).ok()?;
                 if appearing {
                     shell::set_solid(s.hwnd, self.here * self.here * (3.0 - 2.0 * self.here));
@@ -799,8 +922,24 @@ extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 impl Surface {
+    fn pixels(w: i32, h: i32, quality: u32) -> (u32, u32) {
+        ((w as u32 * quality / 100).max(8), (h as u32 * quality / 100).max(8))
+    }
+
+    /// Draws sharper or less sharp from now on. The last picture stays until the next one.
+    fn resize(&mut self, device: &ID3D11Device, quality: u32) -> Result<()> {
+        let m = &self.monitor;
+        self.size = Self::pixels(m.right - m.left, m.bottom - m.top, quality);
+        self.target = None;
+        unsafe {
+            self.swap.ResizeBuffers(0, self.size.0, self.size.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            let buffer: ID3D11Texture2D = self.swap.GetBuffer(0)?;
+            device.CreateRenderTargetView(&buffer, None, Some(&mut self.target))
+        }
+    }
+
     fn new(
-        factory: &IDXGIFactory6, device: &ID3D11Device, desktop: &shell::Desktop, monitor: RECT, quality: u32, here: f32,
+        factory: &IDXGIFactory2, device: &ID3D11Device, desktop: &shell::Desktop, monitor: RECT, quality: u32, here: f32,
     ) -> Result<Self> {
         unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -815,7 +954,7 @@ impl Surface {
             let (w, h) = (monitor.right - monitor.left, monitor.bottom - monitor.top);
             let hwnd = shell::create_behind_icons(desktop, class, inst, &monitor, (here * 255.0) as u8)?;
 
-            let size = ((w as u32 * quality / 100).max(8), (h as u32 * quality / 100).max(8));
+            let size = Self::pixels(w, h, quality);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: size.0,
                 Height: size.1,
@@ -836,7 +975,7 @@ impl Surface {
                 Ok((swap, target.unwrap()))
             })();
             match made {
-                Ok((swap, target)) => Ok(Surface { hwnd, monitor, size, swap, target, visible: false }),
+                Ok((swap, target)) => Ok(Surface { hwnd, monitor, size, swap, target: Some(target), visible: false }),
                 Err(e) => {
                     let _ = DestroyWindow(hwnd);
                     Err(e)
@@ -1382,9 +1521,10 @@ fn effort_of_scenes() -> Result<()> {
                 std::thread::sleep(std::time::Duration::from_micros(500));
             }
         };
+        let rounds = std::env::var("SAGE_ROUNDS").map_or(36, |n| n.parse().unwrap());
         for scene in 0..SCENES.len() {
             let mut times = Vec::new();
-            for i in 0..36 {
+            for i in 0..rounds {
                 gpu.context.Begin(&whole);
                 gpu.context.End(&first);
                 for part in 0..4 {
@@ -1397,13 +1537,57 @@ fn effort_of_scenes() -> Result<()> {
                 read(&first, (&mut from as *mut u64).cast(), 8);
                 read(&last, (&mut to as *mut u64).cast(), 8);
                 read(&whole, (&mut rate as *mut D3D11_QUERY_DATA_TIMESTAMP_DISJOINT).cast(), size_of::<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>() as u32);
-                if !rate.Disjoint.as_bool() && i > 3 {
+                if !rate.Disjoint.as_bool() && i >= rounds / 9 {
                     times.push((to - from) as f64 * 1000.0 / rate.Frequency as f64 / 4.0);
                 }
             }
             times.sort_by(f64::total_cmp);
             println!("{:<18} {:.2} ms", SCENES[scene].0, times.get(times.len() / 2).copied().unwrap_or(-1.0));
         }
+    }
+    Ok(())
+}
+
+/// A slow graphics card gets less to do, a fast one what was chosen.
+#[test]
+fn slow_cards_get_less_to_do() {
+    let chosen = Pace { quality: 75, fps: 24 };
+    assert_eq!(chosen.better(chosen, 0.004), chosen); // this is an ordinary laptop
+    for ms in [30.0, 60.0, 120.0, 250.0] {
+        let next = chosen.better(chosen, ms / 1000.0);
+        assert!(next.quality <= 75 && next.fps <= 24 && next != chosen, "{ms} ms: {next:?}");
+        let ms = ms * (next.quality * next.quality) as f32 / (75.0 * 75.0);
+        assert!(ms / 1000.0 * next.fps as f32 <= FINE, "{ms} ms: {next:?}");
+        assert_eq!(next.better(chosen, ms / 1000.0), next); // and stays there
+    }
+    // What was chosen low is never raised
+    let low = Pace { quality: 50, fps: 15 };
+    let next = low.better(low, 0.1);
+    assert!(next.quality <= 50 && next.fps <= 15);
+}
+
+/// The real wallpaper on this desktop for some seconds; with SAGE_NO_GPU as on a PC without a usable graphics card.
+#[test]
+#[ignore = "Shows on the desktop"]
+fn keeps_up_on_the_desktop() -> Result<()> {
+    let _ = unsafe { windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let (quality, chosen) = if std::env::var_os("SAGE_MOST").is_some() { (100, 60) } else { (75, 24) };
+    let mut r = Renderer::new(quality, false)?;
+    for name in ["Neon Drive", "Glacier Milk", "Neon Drive"] {
+        let settings = Settings { scene: SCENES.iter().position(|s| s.0 == name).unwrap(), ..Settings::load() };
+        let start = std::time::Instant::now();
+        let (mut last, mut times, mut fps) = (start, Vec::new(), chosen);
+        while start.elapsed().as_secs_f32() < 7.0 {
+            r.update_visibility(true);
+            fps = r.keep_up(chosen)?;
+            let now = std::time::Instant::now();
+            r.draw(&settings, 28.0 + (now - start).as_secs_f32(), (now - last).as_secs_f32(), true)?;
+            times.push((now - last).as_secs_f32() * 1000.0);
+            last = now;
+            std::thread::sleep(std::time::Duration::from_secs_f32(1.0 / fps as f32).saturating_sub(now.elapsed()));
+        }
+        let end = &times[times.len() * 2 / 3..];
+        println!("{name}: {}% {fps} fps {:?}, a picture every {:.0} ms at the end, one takes {:?}", r.pace.quality, r.surfaces[r.main].size, end.iter().sum::<f32>() / end.len() as f32, r.timer.picture());
     }
     Ok(())
 }

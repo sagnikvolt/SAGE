@@ -212,7 +212,10 @@ impl App {
     /// Draws the scenes that can be seen: a few at a time while something moves, so that it never waits for them.
     fn draw_scenes(&mut self, active: bool, pixels: u32, width: f32, height: f32) -> Result<()> {
         let fast = self.wait() == 0;
-        let size = if pixels <= 1000 { (960, 540) } else { (1280, 720) };
+        self.effort.follow(self.wall);
+        let seconds = self.effort.seconds();
+        let most = if self.effort.slower > 1.0 { 12.0 } else { 4.0 }; // into how many parts a large picture is cut
+        let size = if self.effort.small { (640, 360) } else if pixels <= 1000 { (960, 540) } else { (1280, 720) };
         let new = self.hero.as_ref().map_or(true, |h| h.size != size);
         if new {
             let face = || surface(&self.gpu, size, DXGI_FORMAT_B8G8R8A8_UNORM);
@@ -227,17 +230,19 @@ impl App {
         let rows = if whole { [0.0, 1.0] } else { [(rows[0] - 0.05).max(0.0), (rows[1] + 0.05).min(1.0)] };
         let hero = self.hero.as_mut().unwrap();
         let wanted = self.ready[scene].load(Relaxed)
-            && (hero.strip > 0 || hero.scenes[0] != Some(scene) || (active && self.wall - hero.made >= SCENE_SECONDS - 0.004));
+            && (hero.strip > 0 || hero.scenes[0] != Some(scene) || (active && self.wall - hero.made >= seconds - 0.004));
         let mut finished = false;
         if wanted {
             if hero.strip == 0 {
                 (hero.time, hero.made, hero.rows) = (self.clock, self.wall, rows);
-                hero.parts = if fast && !new { (SCENE_SECONDS / self.period.max(0.001)).round().clamp(1.0, 4.0) as u32 } else { 1 };
+                hero.parts = if fast && !new { (seconds / self.period.max(0.001)).round().clamp(1.0, most) as u32 } else { 1 };
             }
             let (top, tall) = (hero.rows[0] * size.1 as f32, (hero.rows[1] - hero.rows[0]) * size.1 as f32);
             let row = |part: u32| (top + tall * part as f32 / hero.parts as f32).round() as i32;
             let area = RECT { left: 0, top: row(hero.strip), right: size.0 as i32, bottom: row(hero.strip + 1) };
+            self.effort.timer.begin(&self.gpu.context);
             self.gpu.draw_rows(&hero.faces[1].target, size, scene, hero.time, Some((&self.look.strips, area)))?;
+            self.effort.timer.end(&self.gpu.context);
             hero.strip += 1;
             if hero.strip >= hero.parts {
                 hero.faces.swap(0, 1);
@@ -260,15 +265,18 @@ impl App {
         // The cards, those that waited longest first
         let mut due: Vec<usize> = (0..SCENES.len())
             .filter(|&i| self.visible >> i & 1 != 0 && self.ready[i].load(Relaxed))
-            .filter(|&i| self.drawn[i].map_or(true, |t| active && self.wall - t >= SCENE_SECONDS - 0.004))
+            .filter(|&i| self.drawn[i].map_or(true, |t| active && self.wall - t >= seconds - 0.004))
             .collect();
         due.sort_by(|&a, &b| self.drawn[a].unwrap_or(-1.0).total_cmp(&self.drawn[b].unwrap_or(-1.0)));
         if !fast || due.len() < 2 {
             // Time to get one ready that will only be seen after scrolling
             due.extend((0..SCENES.len()).find(|&i| self.drawn[i].is_none() && self.ready[i].load(Relaxed) && !due.contains(&i)));
         }
-        for i in due.into_iter().take(if fast { 3 } else { SCENES.len() }) {
+        let at_once = if self.effort.slower > 1.0 { 1 } else if fast { 3 } else { SCENES.len() };
+        for i in due.into_iter().take(at_once) {
+            self.effort.timer.begin(&self.gpu.context);
             self.gpu.draw_scene(&self.thumbs[i].target, THUMB, i, self.clock)?;
+            self.effort.timer.end(&self.gpu.context);
             self.drawn[i] = Some(self.wall);
         }
         Ok(())

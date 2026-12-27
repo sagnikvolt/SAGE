@@ -1,11 +1,6 @@
-0.1.3 | 0.2.0
-🖼️ | Wallpapers | ⚠️ 19 | ✅ 45, with the best looking first
-🧩 | Matching widgets | ⚠️ For 19 wallpapers | ✅ For all 45
-⏰ | More clocks | ⚠️ 15 to choose from | ✅ 21 to choose from
-🖐️ | Place your widgets | ⚠️ On a separate page | ✅ Drag them on the preview
-📐 | Widget size | ⚠️ Only the clock | ✅ Make each one bigger or smaller
-❤️ | Favourites | ❌ Not there | ✅ Click the heart
-🗂️ | Collections | ❌ Not there | ✅ Nature, calm, space and more
-🌗 | Day & night | ❌ Not there | ✅ Bright by day, calm at night
-🔋 | Power use | ❌ Not shown | ✅ Shown for every wallpaper
-📦 | Download | ✅ 1 MB | ⚠️ 5 MB, for the new paintings
+0.2.0 | 0.2.1
+🐢 | Slower PCs | ⚠️ Heavy wallpapers could lag | ✅ Adjusts itself to keep moving
+🖥️ | Graphics cards | ⚠️ Tried only one | ✅ Tries every one, or works without
+🪟 | The SAGE window | ⚠️ Could feel slow on older PCs | ✅ Eases off to stay quick
+💾 | Little memory | ⚠️ Heavy start | ✅ A lighter start below 6 GB
+💬 | If it cannot start | ⚠️ Only an error code | ✅ Tells you what usually helps

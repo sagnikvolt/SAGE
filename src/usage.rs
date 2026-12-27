@@ -57,7 +57,7 @@ fn memory() -> usize {
     old.WorkingSetSize
 }
 
-fn total_memory() -> u64 {
+pub fn total_memory() -> u64 {
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     unsafe {
         let _ = GlobalMemoryStatusEx(&mut m);
@@ -120,6 +120,8 @@ pub struct GpuTimer {
     pictures: u32,
     measured: u32,
     seconds: f64,
+    /// About how many seconds one picture takes, and how many were measured for that.
+    recent: (f32, u32),
 }
 
 impl GpuTimer {
@@ -176,14 +178,29 @@ impl GpuTimer {
         } else if s.Frequency != 0 && a != 0 && b != 0 {
             self.waiting = false;
             if !s.Disjoint.as_bool() && b >= a {
-                self.seconds += (b - a) as f64 / s.Frequency as f64;
+                let took = (b - a) as f64 / s.Frequency as f64;
+                self.seconds += took;
                 self.measured += 1;
+                let (old, n) = self.recent;
+                self.recent = (old + (took as f32 - old) / (n + 1).min(20) as f32, n + 1);
             }
         }
     }
 
+    /// How long a picture takes, once enough of them were measured. A very slow card is noticed sooner.
+    pub fn picture(&self) -> Option<f32> {
+        let (seconds, n) = self.recent;
+        (n >= if seconds > 0.06 { 6 } else { 24 }).then_some(seconds)
+    }
+
+    /// For another scene, or another size.
+    pub fn forget(&mut self) {
+        self.recent = (0.0, 0);
+        self.waiting = false; // what is still on its way was the old one
+    }
+
     /// The part of the last `elapsed` seconds that the graphics card was busy, and starts counting again.
-    fn take(&mut self, elapsed: f32) -> Option<f32> {
+    pub fn take(&mut self, elapsed: f32) -> Option<f32> {
         let busy = (self.measured > 0).then(|| (self.seconds / self.measured as f64) as f32 * self.pictures as f32 / elapsed);
         (self.pictures, self.measured, self.seconds) = (0, 0, 0.0);
         busy
