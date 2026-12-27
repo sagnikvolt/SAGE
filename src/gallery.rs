@@ -26,10 +26,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[cfg(test)]
 mod film;
+mod dock;
 mod frame;
+mod hand;
+mod icons;
 mod motion;
 mod mover;
 mod panel;
+mod shelf;
 mod updates;
 mod write;
 use motion::{blend, key, light, mix, settle, Motion, Spring};
@@ -58,12 +62,19 @@ mod icon {
     pub const AGAIN: &str = "\u{E72C}";
     pub const MOVE: &str = "\u{E7C2}";
     pub const NEXT: &str = "\u{E76C}";
+    pub const BACK: &str = "\u{E76B}";
     pub const UP: &str = "\u{E70E}";
     pub const DOWN: &str = "\u{E70D}";
     pub const LESS: &str = "\u{E738}";
     pub const MORE: &str = "\u{E710}";
     pub const CROSS: &str = "\u{E711}";
     pub const CHECK: &str = "\u{E73E}";
+    pub const UNDO: &str = "\u{E7A7}";
+    pub const RESET: &str = "\u{E777}";
+    pub const COPY: &str = "\u{E8C8}";
+    pub const SHUT: &str = "\u{E89F}";
+    pub const OPEN: &str = "\u{E8A0}";
+    pub const HEART: [&str; 2] = ["\u{EB51}", "\u{EB52}"];
     pub const SPARK: &str = "\u{E734}";
     pub const WINDOW: [&str; 4] = ["\u{E921}", "\u{E922}", "\u{E8BB}", "\u{E923}"];
 }
@@ -199,6 +210,9 @@ impl Painter {
     }
 }
 
+/// One for each wallpaper, or for each look of a widget.
+const CARDS: usize = if SCENES.len() > 32 { SCENES.len() } else { 32 };
+
 /// Pictures of a widget for the cards, what they were drawn for, and how long each was seen.
 #[derive(Default)]
 struct Clocks {
@@ -218,6 +232,7 @@ struct Input {
 }
 
 /// What a widget should show, and whether it was just used.
+#[derive(Default)]
 struct Response {
     hover: bool,
     down: bool,
@@ -273,6 +288,8 @@ struct Fonts {
     small: IDWriteTextFormat,
     centered: IDWriteTextFormat,
     icon: IDWriteTextFormat,
+    dock: IDWriteTextFormat,
+    badge: IDWriteTextFormat,
     small_icon: IDWriteTextFormat,
 }
 
@@ -298,7 +315,7 @@ struct App {
 
     tab: Tab,
     tab_age: f32,
-    visible: u32, // the scenes that cards show
+    visible: u64, // the scenes that cards show
     clocks: Clocks,
     /// The clock on the large view, and where its middle is and how solid.
     front: Show,
@@ -306,12 +323,17 @@ struct App {
     /// All widgets as they are on the desktop, and where the corner of that picture is and how solid.
     stage: Show,
     stage_at: Option<(Point, f32)>,
+    /// The widget that the mouse holds on the small screen, and what can be undone.
+    hand: Option<hand::Hand>,
+    bench: hand::Tools,
+    shelf: usize, // which wallpapers are shown, see `shelf::SHELVES`
     pointed: Option<usize>, // the widget whose switch is under the mouse
     mover: Option<mover::Mover>,
     place_clock: bool, // the button for it was just used
     /// The widget whose panel is open, and for how long.
     picked: usize,
     picked_age: f32,
+    dock: dock::Dock,
     choosing: Option<usize>, // which of the cities is being changed
     writing: Option<write::Writing>,
     write_now: Option<write::Field>, // the desktop asked for it
@@ -319,11 +341,16 @@ struct App {
     roll: Spring,
     roll_to: f32,
     roll_area: Option<(D2D_RECT_F, f32)>,
+    /// The task that was just removed: where it was, and for how long it can still come back.
+    undo: Option<(usize, crate::desk::Task, f32)>,
+    /// The row at which the list opens or closes, by how much of a row, and whether a task came back there.
+    gap: (usize, Spring, bool),
     hold: (u64, f32, u32), // the button that is held, for how long, and how often it acted
     last_clock: usize, // what to show when the clock is switched on again
 
     motion: Motion,
-    cards: [Card; 32],
+    wides: RefCell<std::collections::HashMap<u64, f32>>, // see `wide_of`
+    cards: [Card; CARDS],
     accent: u32,
     scene: usize,         // the one that the window shows
     before: usize,        // and the one until then
@@ -340,13 +367,19 @@ struct App {
     clip: Option<D2D_RECT_F>,
     pointer: bool,
     beam: bool, // the mouse is over something to write in
-    solid: Vec<D2D_RECT_F>, // controls in the strip at the top
     caption: Option<usize>, // the window button under the mouse
     grid: (usize, usize, usize), // first card, how many, columns
     reveal: bool,           // the focus moved: bring it into view
     scroll: Spring,
     scroll_to: f32,
     max_scroll: f32,
+    /// The looks on the page with the widgets slide sideways: where they are, where they go, how far they can.
+    strip: Spring,
+    strip_to: f32,
+    strip_most: f32,
+    strip_find: bool, // begin at the look that is on
+    /// The look under the mouse, and for how long: the small screen tries it on.
+    trying: Option<(usize, f32)>,
 
     news: News,
     engine: Option<HWND>,
@@ -388,7 +421,7 @@ impl App {
 
             let thumbs = SCENES.iter().map(|_| surface(&gpu, THUMB, DXGI_FORMAT_B8G8R8A8_UNORM)).collect::<Result<Vec<_>>>()?;
             let settings = Settings::load();
-            let ready = prepare_scenes(settings.scene);
+            let ready = prepare_scenes(shelf::first(settings.scene));
             let mut app = App {
                 hwnd,
                 look: gpu.interface()?,
@@ -409,13 +442,19 @@ impl App {
                 clocks: Clocks::default(),
                 front: Show::new((1, 1), [0, 0, 1, 1]),
                 front_at: None,
-                stage: Show::new((1, 1), [0, 0, 1, 1]),
+                stage: { let mut show = Show::new((1, 1), [0, 0, 1, 1]); show.glides = true; show },
                 stage_at: None,
+                hand: None,
+                bench: Default::default(),
+                shelf: 0,
                 pointed: None,
                 mover: None,
                 place_clock: false,
                 picked: widgets::CLOCK,
                 picked_age: 9.0,
+                undo: None,
+                gap: (0, Spring::default(), false),
+                dock: Default::default(),
                 choosing: None,
                 writing: None,
                 write_now: None,
@@ -425,7 +464,8 @@ impl App {
                 hold: Default::default(),
                 last_clock: 1,
                 motion: Motion { still: !animations(), ..Default::default() },
-                cards: [Card::default(); 32],
+                cards: [Card::default(); CARDS],
+                wides: Default::default(),
                 accent: frame::accent(settings.scene),
                 scene: settings.scene,
                 before: settings.scene,
@@ -440,13 +480,17 @@ impl App {
                 clip: None,
                 pointer: false,
                 beam: false,
-                solid: Vec::new(),
                 caption: None,
                 grid: (0, 0, 1),
                 reveal: false,
                 scroll: Spring::default(),
                 scroll_to: 0.0,
                 max_scroll: 0.0,
+                strip: Spring::default(),
+                strip_to: 0.0,
+                strip_most: 0.0,
+                strip_find: true,
+                trying: None,
                 news: News { known: update::Known::load(), looking: None, since: 9.0, said: Default::default(), table: None, seen: 0.0, open: false, signs: Vec::new(), painter: None, waiting: Vec::new() },
                 engine: None,
                 settings,
@@ -506,6 +550,7 @@ impl App {
         self.show_tab(Tab::Widgets);
         self.pick(if page == 1 { widgets::NOTES } else { widgets::TASKS });
         self.write_now = Some(if page == 1 { write::Field::Note } else { write::Field::Task });
+        self.bench.folded = false; // to have somewhere to write
     }
 
     /// Rolls what is under the mouse, or the page.
@@ -520,11 +565,17 @@ impl App {
 
     fn show_tab(&mut self, tab: Tab) {
         self.stop_writing();
+        self.let_go();
+        self.dock.close();
+        if tab == Tab::Widgets {
+            self.bench.find_icons();
+        }
         (self.roll, self.roll_to, self.roll_area) = (Spring::default(), 0.0, None);
         (self.news.seen, self.news.open) = (0.0, false);
         self.tab = tab;
         self.scroll_to = 0.0;
-        self.cards = [Card::default(); 32];
+        (self.strip_find, self.trying) = (true, None);
+        self.cards = [Card::default(); CARDS];
         self.tab_age = 0.0;
         self.touched();
     }
@@ -560,10 +611,11 @@ impl App {
         if self.running {
             let old = self.settings;
             let mut new = Settings::unpack(reply);
-            (new.bars, new.more, new.styles, new.tints) = (old.bars, old.more, old.styles, old.tints);
+            (new.bars, new.auto, new.liked, new.more, new.styles, new.tints, new.sizes) = (old.bars, old.auto, old.liked, old.more, old.styles, old.tints, old.sizes);
             (1..widgets::ALL).for_each(|kind| new.spots[kind] = old.spots[kind]);
             if let bars @ 1.. = ask(1) {
-                new.bars = bars as u32;
+                new.unpack_bars(bars);
+                new.unpack_upper(ask(4));
             }
             let spots = ask(2);
             if spots != 0 {
@@ -590,6 +642,7 @@ impl App {
 
     /// Hands a change to the wallpaper, or saves it for later if that is switched off. The window shows it at once.
     fn change(&mut self, id: u32) {
+        self.remember(id);
         match self.engine() {
             Some(hwnd) => {
                 unsafe {
@@ -692,12 +745,23 @@ impl App {
     fn segments(&mut self, x: f32, y: f32, width: f32, labels: &[String], current: usize) -> Option<usize> {
         let mut picked = None;
         self.fill(rect(x, y, width * labels.len() as f32 + 6.0, 34.0), CONTROL, 0xFFFFFF, 0.08);
-        // The mark slides to the choice; there may be none
+        // The mark flows to the choice, its front edge first, and settles there; there may be none
         let any = self.motion.ease(key(&labels[0], 1), (current < labels.len()) as u8 as f32, 16.0);
         let goal = if current < labels.len() { current as f32 } else { 0.0 };
         let at = self.motion.ease(key(&labels[0], 2), goal, 17.0);
-        let stretch = (goal - at).abs().min(1.0) * 5.0;
-        self.fill(grow(rect(x + 3.0 + width * at, y + 3.0, width, 28.0), -stretch * 0.3), CONTROL - 3.0, 0xFFFFFF, 0.17 * any);
+        let (first, last) = if goal > at { (15.0, 27.0) } else { (27.0, 15.0) };
+        let (left, _) = self.motion.bounce(key(&labels[0], 4), goal, first, 0.72);
+        let (right, _) = self.motion.bounce(key(&labels[0], 5), goal, last, 0.72);
+        let long = (right - left).clamp(-0.12, 1.5);
+        let flat = 28.0 * (0.17 * long).clamp(-0.03, 0.2);
+        let least = x + 1.0;
+        let most = x + 5.0 + width * labels.len() as f32;
+        let mark = D2D_RECT_F {
+            left: (x + 3.0 + width * left).max(least), right: (x + 3.0 + width * (left + 1.0 + long)).min(most),
+            top: y + 3.0 + flat / 2.0, bottom: y + 31.0 - flat / 2.0,
+        };
+        self.fill(mark, CONTROL - 3.0, blend(0xFFFFFF, self.accent, 0.35), 0.24 * any);
+        self.outline(grow(mark, -0.5), CONTROL - 3.5, 1.0, 0xFFFFFF, 0.10 * any);
         for (i, label) in labels.iter().enumerate() {
             let r = rect(x + 3.0 + width * i as f32, y + 3.0, width, 28.0);
             let response = self.widget(r);
@@ -713,25 +777,34 @@ impl App {
         picked
     }
 
-    /// A switch, from off (0) to on (1).
-    fn switch_mark(&self, x: f32, y: f32, at: f32, hover: f32, press: f32) {
-        let track = rect(x, y, 38.0, 20.0);
-        self.fill(track, 10.0, 0xFFFFFF, (0.16 + 0.08 * hover) * (1.0 - at));
-        self.fill(track, 10.0, self.accent, at);
-        // The knob stretches while it is held
-        let wide = 14.0 + 4.0 * press;
-        let knob = rect(mix(x + 3.0, x + 35.0 - wide, at), y + 3.0, wide, 14.0);
-        self.fill(knob, 7.0, blend(TEXT, self.on_accent(), at), 1.0);
+    /// A switch. Its knob is soft: it gets long on the way and flat against the end.
+    fn switch_mark(&mut self, id: u64, track: D2D_RECT_F, on: bool, hover: f32, press: f32) {
+        let (at, speed) = self.motion.bounce(id, on as u8 as f32, 19.0, 0.42);
+        let held = self.motion.ease(id ^ 0x5157, press, 24.0);
+        let past = (at - 1.0).max(-at).max(0.0);
+        let at = at.clamp(0.0, 1.0);
+        let fast = if past > 0.0 { 0.0 } else { (speed.abs() * 1.9).min(1.0) };
+        let high = track.bottom - track.top;
+        let shown = D2D_RECT_F { top: track.top + high * 0.05 * fast, bottom: track.bottom - high * 0.05 * fast, ..track };
+        self.fill(shown, high / 2.0, 0xFFFFFF, (0.18 + 0.08 * hover) * (1.0 - at));
+        self.fill(shown, high / 2.0, self.accent, at);
+        let edge = high * 0.14;
+        let round = high - 2.0 * edge;
+        let wide = round * (1.0 + 0.62 * fast + 0.28 * held - (past * 1.5).min(0.32));
+        let tall = round * (1.0 - 0.26 * fast + (past * 0.6).min(0.14));
+        let left = mix(track.left + edge, track.right - edge - wide, at);
+        let knob = rect(left, (track.top + track.bottom - tall) / 2.0, wide, tall);
+        self.fill(knob, tall.min(wide) / 2.0, blend(TEXT, self.on_accent(), at), 1.0);
     }
 
     fn toggle(&mut self, x: f32, y: f32, width: f32, label: &str, on: bool) -> bool {
         let response = self.widget(rect(x, y, width, 34.0));
-        let at = self.motion.ease(key(label, 1), on as u8 as f32, 18.0);
+        let at = self.motion.ease(key(label, 4), on as u8 as f32, 18.0);
         let hover = self.motion.ease(key(label, 2), response.hover as u8 as f32, 16.0);
         let press = self.motion.ease(key(label, 3), response.down as u8 as f32, 24.0);
-        self.switch_mark(x, y + 7.0, at, hover, press);
-        self.text(label, &self.fonts.body, rect(x + 48.0, y, width - 48.0, 34.0), blend(MUTED, TEXT, hover.max(at)));
-        self.focus_ring(rect(x, y + 7.0, 38.0, 20.0), 10.0, &response);
+        self.switch_mark(key(label, 1), rect(x, y + 6.0, 40.0, 22.0), on, hover, press);
+        self.text(label, &self.fonts.body, rect(x + 50.0, y, width - 50.0, 34.0), blend(MUTED, TEXT, hover.max(at)));
+        self.focus_ring(rect(x, y + 6.0, 40.0, 22.0), 11.0, &response);
         response.clicked
     }
 
@@ -774,6 +847,10 @@ impl App {
         }
         let last = self.widgets.saturating_sub(1);
         let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        if ctrl && self.tab == Tab::Widgets && self.mover.is_none() && (key == VK_Z || key == VK_Y) {
+            return self.step_back(key == VK_Y);
+        }
         let (first, count, columns) = self.grid;
         let page = 420.0;
         match key {
@@ -787,6 +864,14 @@ impl App {
             VK_TAB if back => -1,
             VK_TAB | VK_RIGHT | VK_DOWN => 1,
             VK_LEFT | VK_UP => -1,
+            // The heart of the wallpaper that the arrows reached
+            VK_F if self.tab == Tab::Scenes && !ctrl => {
+                let i = self.input.focus.and_then(|f| f.checked_sub(first)).filter(|&i| i < count);
+                if let Some(scene) = i.and_then(|i| self.on_shelf().get(i).copied()) {
+                    self.like(scene);
+                }
+                return;
+            }
             VK_RETURN | VK_SPACE => {
                 self.input.activate = true;
                 return;
@@ -796,9 +881,10 @@ impl App {
         self.reveal = true;
         let arrow = key != VK_TAB && self.mover.is_none();
         let card = self.input.focus.and_then(|f| f.checked_sub(first)).filter(|&i| i < count);
+        let on = if self.tab == Tab::Widgets { self.look_of() } else { self.on_shelf().iter().position(|&s| s == self.settings.scene).unwrap_or(0) };
         self.input.focus = Some(match (self.input.focus, card) {
             // The arrows start at the wallpaper that is on, and move by rows as well
-            (None, _) if arrow && count > 0 => first + if self.tab == Tab::Widgets { self.look_of().min(count - 1) } else { self.settings.scene },
+            (None, _) if arrow && count > 0 => first + on.min(count - 1),
             (_, Some(i)) if key == VK_DOWN => first + if i + columns < count { i + columns } else { i },
             (_, Some(i)) if key == VK_UP && i >= columns => first + i - columns,
             (None, _) => 0,
@@ -808,6 +894,10 @@ impl App {
     }
 
     fn scroll_by(&mut self, by: f32) {
+        if self.tab == Tab::Widgets {
+            self.strip_to = (self.strip_to + by).clamp(0.0, self.strip_most);
+            return self.touched();
+        }
         self.scroll_to = (self.scroll_to + by).clamp(0.0, self.max_scroll);
         self.touched();
     }
@@ -882,6 +972,8 @@ impl Fonts {
                 small: format(words, 12.0, DWRITE_FONT_WEIGHT_NORMAL, left)?,
                 strong: format(words, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
                 centered: format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?,
+                dock: format(icons, 20.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
+                badge: format(words, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?,
                 icon: format(icons, 13.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
                 small_icon: format(icons, 10.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
                 write,
@@ -959,9 +1051,9 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if p.y < border(hwnd) && !IsZoomed(hwnd).as_bool() {
                     return LRESULT(HTTOP as isize);
                 }
-                let mut control = false;
-                with(&mut |a| control = a.solid.iter().any(|r| contains(r, at)));
-                return LRESULT(if at.1 < TOP && !control { HTCAPTION } else { HTCLIENT } as isize);
+                let mut tool = false;
+                with(&mut |a| tool = contains(&a.bench.area, at));
+                return LRESULT(if at.1 < TOP && !tool { HTCAPTION } else { HTCLIENT } as isize);
             }
             WM_NCMOUSEMOVE => {
                 with(&mut |a| {
@@ -1006,6 +1098,9 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             WM_MOUSEMOVE => {
                 with(&mut |a| {
                     a.input.mouse = Some(point());
+                    if wp.0 & 1 == 0 {
+                        a.input.press = None; // it came up over another program
+                    }
                     a.caption = None;
                     a.touched();
                 });
@@ -1033,10 +1128,16 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 a.input.focus = None;
                 a.wheel((wp.0 >> 16) as i16 as f32);
             }),
+            // Sideways with two fingers, for the looks of a widget
+            WM_MOUSEHWHEEL => with(&mut |a| {
+                if a.tab == Tab::Widgets {
+                    a.scroll_by((wp.0 >> 16) as i16 as f32 * 0.95);
+                }
+            }),
             WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => {
                 let mut busy = false;
                 with(&mut |a| {
-                    busy = a.writing.is_some() || a.choosing.is_some();
+                    busy = a.let_go() || a.writing.is_some() || a.choosing.is_some() || a.dock.close();
                     a.stop_writing();
                     a.choosing = None;
                     a.touched();
@@ -1049,9 +1150,9 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             WM_KILLFOCUS | WM_ENDSESSION => with(&mut |a| a.keep_writing()),
             WM_KEYDOWN => with(&mut |a| a.key(VIRTUAL_KEY(wp.0 as u16))),
             WM_SETCURSOR if lp.0 as u32 & 0xFFFF == HTCLIENT => {
-                let (mut hand, mut beam) = (false, false);
-                with(&mut |a| (hand, beam) = (a.pointer, a.beam));
-                SetCursor(LoadCursorW(None, if beam { IDC_IBEAM } else if hand { IDC_HAND } else { IDC_ARROW }).unwrap_or_default());
+                let (mut hand, mut beam, mut grip) = (false, false, None);
+                with(&mut |a| (hand, beam, grip) = (a.pointer, a.beam, a.bench.cursor));
+                SetCursor(LoadCursorW(None, if let Some(grip) = grip { grip } else if beam { IDC_IBEAM } else if hand { IDC_HAND } else { IDC_ARROW }).unwrap_or_default());
                 return LRESULT(1);
             }
             WM_GETMINMAXINFO => {

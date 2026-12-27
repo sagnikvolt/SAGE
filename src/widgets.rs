@@ -11,6 +11,7 @@ use windows::core::Result;
 use windows::Win32::System::Power::*;
 
 mod more;
+mod petal;
 pub mod show;
 pub mod skin;
 
@@ -45,6 +46,17 @@ pub const KINDS: [(&str, &str); 14] = [
     ("Moon", "moon"), ("Year", "year"), ("Water", "water"), ("Daily line", "line"),
 ];
 pub const ALL: usize = KINDS.len();
+// The commands need two numbers that are no widget
+const _: () = assert!(ALL <= 14);
+
+/// How large a widget is, in percent.
+pub const USUAL: u8 = 100;
+pub const SMALLEST: u8 = 60;
+pub const LARGEST: u8 = 200;
+/// The nearest size that a widget can have; 0 is none at all.
+pub fn fair(percent: usize) -> u8 {
+    if percent == 0 { USUAL } else { percent.clamp(SMALLEST as usize, LARGEST as usize) as u8 }
+}
 
 /// Colours for a widget, other than those of the wallpaper.
 pub const TINTS: [(&str, u32); 9] = [
@@ -135,6 +147,32 @@ const FACES: [&Face; SCENES.len()] = [
     &midnight_pursuit::FACE, // midnight_pursuit
     #[cfg(extras)]
     &crowfall::FACE, // crowfall
+    &petal::FACES[0], // Glacier Milk
+    &petal::FACES[1], // Saffron Dunes
+    &petal::FACES[2], // Gull Point
+    &petal::FACES[3], // Matcha Valley
+    &petal::FACES[4], // Sunday Balloons
+    &petal::FACES[5], // Olive Summer
+    &petal::FACES[6], // Poppy Diary
+    &petal::FACES[7], // Wisteria Rain
+    &petal::FACES[8], // Lotus Hour
+    &petal::FACES[9], // Daisy Chain
+    &petal::FACES[10], // Wild Oats
+    &petal::FACES[11], // Catnap
+    &petal::FACES[12], // Cafe Apricot
+    &petal::FACES[13], // Canal Glass
+    &petal::FACES[14], // Blue Roofs
+    &petal::FACES[15], // Wish Festival
+    &petal::FACES[16], // Opal Orbit
+    &petal::FACES[17], // Cloud Cradle
+    &petal::FACES[18], // Starwhale
+    &petal::FACES[19], // Gold Eclipse
+    &petal::FACES[20], // Perseid
+    &petal::FACES[21], // Porcelain
+    &petal::FACES[22], // Rose Organza
+    &petal::FACES[23], // Pearl Bath
+    &petal::FACES[24], // Malachite
+    &petal::FACES[25], // Papillon
 ];
 
 /// What the shared widgets look like in front of each wallpaper.
@@ -168,6 +206,32 @@ const SKINS: [&skin::Skin; SCENES.len()] = [
     &midnight_pursuit::SKIN, // midnight_pursuit
     #[cfg(extras)]
     &crowfall::SKIN, // crowfall
+    &petal::SKINS[0], // Glacier Milk
+    &petal::SKINS[1], // Saffron Dunes
+    &petal::SKINS[2], // Gull Point
+    &petal::SKINS[3], // Matcha Valley
+    &petal::SKINS[4], // Sunday Balloons
+    &petal::SKINS[5], // Olive Summer
+    &petal::SKINS[6], // Poppy Diary
+    &petal::SKINS[7], // Wisteria Rain
+    &petal::SKINS[8], // Lotus Hour
+    &petal::SKINS[9], // Daisy Chain
+    &petal::SKINS[10], // Wild Oats
+    &petal::SKINS[11], // Catnap
+    &petal::SKINS[12], // Cafe Apricot
+    &petal::SKINS[13], // Canal Glass
+    &petal::SKINS[14], // Blue Roofs
+    &petal::SKINS[15], // Wish Festival
+    &petal::SKINS[16], // Opal Orbit
+    &petal::SKINS[17], // Cloud Cradle
+    &petal::SKINS[18], // Starwhale
+    &petal::SKINS[19], // Gold Eclipse
+    &petal::SKINS[20], // Perseid
+    &petal::SKINS[21], // Porcelain
+    &petal::SKINS[22], // Rose Organza
+    &petal::SKINS[23], // Pearl Bath
+    &petal::SKINS[24], // Malachite
+    &petal::SKINS[25], // Papillon
 ];
 
 /// Something between 0 and 1 that a layer can follow.
@@ -222,6 +286,8 @@ pub enum Motion {
     Shine { seconds: f32, phase: f32 },
     /// Ripples like cloth that is held at its upper edge.
     Wave { size: f32, length: f32, seconds: f32 },
+    /// Water in the glass with this number: how far down its surface is when the glass is empty and when it is full.
+    Pour { glass: u32, empty: f32, full: f32 },
     /// When it changes, it turns over like a board at a station. Others change softly.
     Flip,
     /// It changes every second, so nothing else has to hurry for it.
@@ -240,6 +306,7 @@ impl Motion {
             Motion::Turn { pivot, from, to, by } => Motion::Turn { pivot: both(pivot), from, to, by },
             Motion::Slide { to, by } => Motion::Slide { to: both(to), by },
             Motion::Wave { size, length, seconds } => Motion::Wave { size: size * k, length: length * k, seconds },
+            Motion::Pour { glass, empty, full } => Motion::Pour { glass, empty: empty * k, full: full * k },
             Motion::Soft(edge) => Motion::Soft(edge * k),
             other => other,
         }
@@ -321,11 +388,11 @@ fn filled(percent: f32) -> f32 {
     (percent / 100.0).clamp(0.0, 1.0).sqrt()
 }
 
-/// Graphics, processor, memory, battery, timer.
-fn levels(info: &Info) -> [f32; 5] {
+/// Graphics, processor, memory, battery, timer, glasses of water.
+fn levels(info: &Info) -> [f32; 6] {
     let r = info.usage;
     let used = r.map_or([0.52, 0.30, 0.42], |r| [filled(r.gpu.unwrap_or(0.0)), filled(r.cpu), filled(r.memory)]);
-    [used[0], used[1], used[2], info.battery.percent as f32 / 100.0, info.desk.timer.part(info.ms)]
+    [used[0], used[1], used[2], info.battery.percent as f32 / 100.0, info.desk.timer.part(info.ms), info.desk.drunk(info.day).min(crate::desk::GLASSES) as f32]
 }
 
 /// One layer, as painted.
@@ -432,6 +499,8 @@ impl Stage<'_> {
 pub struct Piece {
     kind: usize,
     size: (f32, f32),
+    /// The size in percent that it was painted for.
+    percent: u8,
     /// The point that is put at its place on the screen.
     anchor: (f32, f32),
     crisp: bool,
@@ -449,6 +518,7 @@ pub struct Want {
     /// For each widget one of `skin::STYLES` and of `TINTS`.
     pub styles: [u8; ALL],
     pub tints: [u8; ALL],
+    pub sizes: [u8; ALL],
     pub moved: bool,
     pub unit: f32,
     pub info: Info,
@@ -464,6 +534,7 @@ impl Want {
             shown: std::array::from_fn(|kind| s.widgets && s.shows(kind) && (kind != BATTERY || power.is_some())),
             styles: s.styles,
             tints: s.tints,
+            sizes: std::array::from_fn(|kind| s.sizes[kind][s.scene]),
             moved: s.spots[CLOCK][s.scene].is_some(),
             unit: unit * clock::SIZES[s.clock_size].1,
             info: Info { now, usage, battery: power.unwrap_or(Battery { percent: 100, charging: true }), day: now.day(), desk: desk::held(), ms: desk::now() },
@@ -497,7 +568,7 @@ impl Want {
         let text = if self.shown[TIMER] { i.desk.timer.text(i.ms) } else { String::new() };
         let world = if self.shown[WORLD] { i.now.stamp() } else { 0 };
         let desk = more.then_some((i.day, &*i.desk, text, world));
-        hashed((self.scene, self.style, self.shown, self.styles, self.tints, self.moved, self.unit.to_bits(), now, used, power, desk))
+        hashed((self.scene, self.style, self.shown, self.styles, self.tints, self.sizes, self.moved, self.unit.to_bits(), now, used, power, desk))
     }
 
     /// Paints what is not in `have` (names and keys of layers).
@@ -511,14 +582,16 @@ impl Want {
                 0 => (*SKINS[self.scene], tint),
                 n => (skin::common(n, tint.unwrap_or(clock::accent(self.scene))), None),
             };
+            let times = self.sizes[kind] as f32 / 100.0;
             let mut s = Stage {
                 // The colour is in the seed for the skins that are made of it
-                unit: self.unit, seed: hashed((seed, skin.accent)), have, layers: Vec::new(), size: (100.0, 100.0),
+                unit: self.unit * times, seed: hashed((seed, skin.accent)), have, layers: Vec::new(), size: (100.0, 100.0),
                 anchor: None, crisp: false, larger: 1.0, tint, buttons: Vec::new(),
             };
             let i = &self.info;
             match kind {
                 CLOCK => match self.style {
+                    Some(style) if style >= clock::PETAL => petal::selected(&mut s, i, self.scene, style - clock::PETAL),
                     Some(style) => fixed(&mut s, style, self),
                     None => (face.clock)(&mut s, i),
                 },
@@ -533,7 +606,7 @@ impl Want {
                 }
             }
             let Stage { size, anchor, crisp, layers, buttons, .. } = s;
-            Piece { kind, size, anchor: anchor.unwrap_or((size.0 / 2.0, size.1 / 2.0)), crisp, layers, buttons }
+            Piece { kind, size, percent: self.sizes[kind], anchor: anchor.unwrap_or((size.0 / 2.0, size.1 / 2.0)), crisp, layers, buttons }
         }).collect()
     }
 }
@@ -542,7 +615,12 @@ impl Want {
 pub fn card(scene: usize, s: &Settings, kind: usize, look: usize, card: (f32, f32)) -> Option<clock::Image> {
     let mut want = Want::new(s, 1.0, None);
     (want.scene, want.style, want.shown, want.unit) = (scene, None, std::array::from_fn(|k| k == kind), 0.02);
-    want.styles[kind] = look as u8;
+    if kind == CLOCK {
+        want.style = look.checked_sub(1);
+    } else {
+        want.styles[kind] = look as u8;
+    }
+    want.sizes = [USUAL; ALL];
     let size = want.paint(&HashMap::new()).pop()?.size;
     let unit = (card.0 * 0.86 / size.0).min(card.1 * 0.80 / size.1);
     want.unit = unit;
@@ -565,7 +643,7 @@ pub fn card(scene: usize, s: &Settings, kind: usize, look: usize, card: (f32, f3
 
 /// One of the clocks that go with every wallpaper, as a single layer.
 fn fixed(stage: &mut Stage, style: usize, want: &Want) {
-    let unit = want.unit;
+    let unit = stage.unit;
     let key = hashed((want.info.now.stamp(), want.moved, unit.to_bits(), stage.tint));
     let name = hashed((stage.seed, "fixed"));
     let Ok(mut image) = clock::render(style, want.scene, &want.info.now, unit) else { return };
@@ -603,6 +681,11 @@ fn place(s: &Settings, kind: usize) -> ((f32, f32), bool) {
     }
 }
 
+/// How many times its usual size a widget has.
+fn times(s: &Settings, kind: usize) -> f32 {
+    s.sizes[kind][s.scene] as f32 / 100.0
+}
+
 /// The top left corner of every piece on a picture of this size, inside `free` and not on top of each other.
 fn arrange(s: &Settings, pieces: &[Piece], unit: f32, size: (u32, u32), free: clock::Area) -> Vec<(f32, f32)> {
     let mut taken: Vec<[f32; 4]> = Vec::new();
@@ -612,6 +695,7 @@ fn arrange(s: &Settings, pieces: &[Piece], unit: f32, size: (u32, u32), free: cl
     order.sort_by_key(|&n| !place(s, pieces[n].kind).1);
     for n in order {
         let p = &pieces[n];
+        let unit = unit * times(s, p.kind);
         let (w, h) = (p.size.0 * unit, p.size.1 * unit);
         let (wanted, moved) = place(s, p.kind);
         // Unless the user put it there, it keeps off the edges and the column of icons

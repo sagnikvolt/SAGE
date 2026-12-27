@@ -1,4 +1,5 @@
 //! One picture of the window: what is where, how it moves, and in which order it is drawn.
+use super::panel::Bench;
 use super::*;
 use crate::gfx::Look;
 
@@ -18,6 +19,8 @@ pub struct Piece {
     panel: Panel,
     view: ID3D11ShaderResourceView,
     margin: f32,
+    /// Drawn only between these two, from left to right.
+    sides: Option<(f32, f32)>,
 }
 
 /// The colour of buttons and marks while a wallpaper is on.
@@ -61,7 +64,7 @@ impl App {
     fn draw_frame(&mut self) -> Result<()> {
         // Asking the wallpaper can take a moment, so it waits until nothing moves, but not for ever.
         let late = Instant::now().saturating_duration_since(self.next_query);
-        if self.starting.is_some() || (late > Duration::ZERO && (!self.motion.moving || late > Duration::from_secs(1))) {
+        if self.hand.is_none() && (self.starting.is_some() || late > Duration::ZERO && (!self.motion.moving || late > Duration::from_secs(1))) {
             self.query();
         }
         unsafe {
@@ -114,7 +117,13 @@ impl App {
             };
             self.gpu.draw_panel(&self.look, Look::Ambient, &target, &self.glow.view, &ambient, 0.0);
             for p in self.panels.iter().chain(&self.on_top) {
+                if p.sides.is_some() {
+                    self.gpu.only_between(&self.look, p.sides);
+                }
                 self.gpu.draw_panel(&self.look, Look::Panel, &target, &p.view, &p.panel, p.margin);
+                if p.sides.is_some() {
+                    self.gpu.only_between(&self.look, None);
+                }
             }
             if let Some(sign) = &self.emblem {
                 self.gpu.draw_panel(&self.look, Look::Emblem, &target, &self.glow.view, sign, 60.0 * unit);
@@ -159,6 +168,7 @@ impl App {
         let scene = self.settings.scene;
         if scene != self.scene {
             (self.before, self.scene) = (self.scene, scene);
+            self.bench.forget();
             self.renamed = Spring::new(0.0);
             self.growing = Some(Growing { from: self.origin.take(), at: Spring::new(0.0) });
             if let Some(h) = &mut self.hero {
@@ -176,10 +186,23 @@ impl App {
         self.accent = now.iter().fold(0, |c, v| c << 8 | (v.clamp(0.0, 1.0) * 255.0).round() as u32);
     }
 
+    /// How many cards are beside each other, and how wide each is.
+    fn columns(width: f32) -> (usize, f32) {
+        let inner = width - 2.0 * PAD;
+        let least = if inner < 900.0 { 200.0 } else { 225.0 };
+        let columns = (((inner + GAP) / (least + GAP)) as usize).clamp(1, 5);
+        (columns, (inner - GAP * (columns - 1) as f32) / columns as f32)
+    }
+
     /// The height of the large view, and the rows of the scene that fit in it.
     /// `open` is 1 on the page about updates, which it fills.
     fn hero_shape(width: f32, height: f32, open: f32) -> (f32, [f32; 2]) {
-        let tall = (width * 0.40).min(height * 0.54).max(236.0);
+        // Large, but the first cards and their names stay in sight above the dock
+        let card = Self::columns(width).1 * 9.0 / 16.0;
+        let room = Self::dock_top(height) - shelf::HIGH - card - LABEL;
+        let tall = (width * 0.46).min(height * 0.585).min(room).max(240.0);
+        #[cfg(test)]
+        let tall = if std::env::var("SAGE_WITHOUT").is_ok_and(|w| w == "h") { (width * 0.40).min(height * 0.54).max(236.0) } else { tall };
         let tall = mix(tall, (height + 30.0).min(width * 9.0 / 16.0).max(tall), open);
         let span = (tall / (width * 9.0 / 16.0)).min(1.0);
         let top = (1.0 - span) * 0.42;
@@ -256,6 +279,7 @@ impl App {
         (self.pointer, self.beam) = (false, false);
         self.visible = 0;
         self.veil = 1.0;
+        self.dock_shield();
         self.panels.clear();
         self.on_top = None;
         self.tab_age += self.motion.dt;
@@ -263,54 +287,44 @@ impl App {
         let view = rect(0.0, TOP, width, height - TOP);
 
         self.news.since += self.motion.dt;
-        self.top_strip(width);
+        let tools = self.motion.springs.get(&key("page", 0)).map_or(0.0, |s| s.at);
+        self.top_strip(width, tools);
         let open = self.motion.ease(key("open", 0), (self.tab == Tab::Updates) as u8 as f32, 9.0).clamp(0.0, 1.0);
         let (tall, rows) = Self::hero_shape(width, height, open);
         // From the large view to a small screen beside the switches, and back
         let page = self.motion.ease(key("page", 0), (self.tab == Tab::Widgets) as u8 as f32, 9.0).clamp(0.0, 1.0);
-        let screen = Self::screen(width, height, scroll);
-        let grown = self.hero_view(width, tall, rows, scroll, unit, page, screen);
+        let fold = self.motion.ease(key("fold", 0), self.bench.folded as u8 as f32, 13.0).clamp(0.0, 1.0);
+        let bench = |folded: bool| Bench::new(width, Self::dock_top(height), folded);
+        let bench = Bench::between(bench(false), bench(true), fold);
+        let grown = self.hero_view(width, tall, rows, scroll, unit, page, bench.screen);
 
-        // The dock grows and shrinks with its lines, and what it covers cannot be clicked
-        let (places, items, lines) = self.dock_places(width);
-        let dock_height = self.motion.ease(key("dock", 0), 34.0 + (lines - 1) as f32 * 42.0 + 28.0, 14.0);
-        let dock = rect(PAD - 14.0, height - dock_height - 14.0, width - 2.0 * PAD + 28.0, dock_height);
-        self.clip = Some(D2D_RECT_F { bottom: dock.top, ..view });
+        let dock_top = Self::dock_top(height);
+        self.clip = Some(view);
         // The words of one page are gone before those of the other come
         self.hero_words(width, tall, scroll, (1.0 - (page + open) * 3.2).max(0.0));
         if self.tab != Tab::Widgets {
             // Gone before the small screen begins to grow
             self.stage_at = self.stage_at.map(|(at, _)| (at, (page * 12.0 - 11.0).max(0.0))).filter(|s| s.1 > 0.0);
         }
-        let tall = if self.tab == Tab::Widgets { self.widget_page(width, height, scroll, screen, page, unit) } else { tall };
+        let tall = match self.tab {
+            Tab::Widgets => self.widget_page(&bench, page, unit, fold),
+            Tab::Scenes => tall + self.shelves(width, tall - scroll, dock_top),
+            Tab::Updates => tall,
+        };
         if self.tab == Tab::Updates {
             (self.max_scroll, self.scroll_to, self.grid, self.reveal) = (0.0, 0.0, (0, 0, 1), false);
-            self.update_page(width, dock.top, ((open - 0.55) / 0.45).max(0.0));
+            self.update_page(width, dock_top, ((open - 0.55) / 0.45).max(0.0));
         } else {
-            self.card_grid(width, height, tall, scroll, dock.top, grown, unit);
+            self.card_grid(width, height, tall, scroll, dock_top, grown, unit, &bench);
         }
         self.clip = None;
-        self.draw_dock(dock, places, items);
+        self.draw_dock(width, height);
     }
 
-    /// The strip at the top: tabs and the window's own buttons.
-    fn top_strip(&mut self, width: f32) {
+    /// The strip at the top, by which the window can be moved, and its own buttons.
+    fn top_strip(&mut self, width: f32, page: f32) {
+        self.stage_tools(width, page);
         self.text("SAGE", &self.fonts.strong, rect(PAD, 0.0, 120.0, TOP), TEXT);
-        let tabs = ["Wallpapers", "Widgets", "Updates"].map(String::from);
-        let wide = 3.0 * 112.0 + 6.0;
-        let left = ((width - wide) / 2.0).round();
-        self.solid = vec![rect(left, 9.0, wide, 34.0)];
-        self.fill(rect(left, 9.0, wide, 34.0), CONTROL, 0x000000, 0.46);
-        if let Some(tab) = self.segments(left, 9.0, 112.0, &tabs, self.tab as usize) {
-            self.show_tab([Tab::Scenes, Tab::Widgets, Tab::Updates][tab]);
-        }
-        // A new version waits there
-        let new = self.newer().is_some() && self.tab != Tab::Updates;
-        let new = self.motion.ease(key("new", 0), new as u8 as f32, 9.0);
-        if new > 0.0 {
-            let (x, y) = (left + 3.0 + 3.0 * 112.0 - 17.0, 21.0);
-            self.fill(grow(rect(x, y, 7.0, 7.0), 3.5 * (new - 1.0)), 3.5 * new, self.accent, new);
-        }
         let zoomed = unsafe { IsZoomed(self.hwnd) }.as_bool();
         for i in 0..3 {
             let r = rect(width - (3 - i) as f32 * BUTTON.0, 0.0, BUTTON.0, BUTTON.1);
@@ -354,7 +368,7 @@ impl App {
         let around = if page > 0.0 { 48.0 * unit } else { 0.0 };
         let mut show = |r: D2D_RECT_F, panel: Panel, view: ID3D11ShaderResourceView, margin: f32| {
             let bounds = [r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v * unit);
-            self.panels.push(Piece { panel: Panel { bounds, ..panel }, view, margin });
+            self.panels.push(Piece { panel: Panel { bounds, ..panel }, view, margin, sides: None });
         };
         let [new, old] = views;
         let Some(growing) = &mut self.growing else {
@@ -386,7 +400,7 @@ impl App {
         }
         let margin = 48.0 * unit * (1.0 - t).max((page > 0.0) as u8 as f32);
         let bounds = [r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v * unit);
-        self.on_top = Some(Piece { panel: Panel { bounds, ..panel }, view, margin });
+        self.on_top = Some(Piece { panel: Panel { bounds, ..panel }, view, margin, sides: None });
         let left = self.motion.ease(key("sign", 0), 0.0, 8.0);
         if left > 0.0 {
             self.sign(r, unit, left);
@@ -421,7 +435,7 @@ impl App {
         });
     }
 
-    /// Name, state and buttons on the large view, and the clock as it is on the desktop.
+    /// The name on the large view, and the clock as it is on the desktop.
     fn hero_words(&mut self, width: f32, tall: f32, scroll: f32, there: f32) {
         let solid = there * (1.0 - scroll / (tall * 0.55)).clamp(0.0, 1.0);
         let y = tall - scroll;
@@ -449,12 +463,27 @@ impl App {
             self.front_at = fits.then_some(((middle.0 * scale, middle.1 * scale), solid * arrived));
         }
 
+        // A new version is offered below the name; in a narrow window the clock is there, and the mark on the tab has to do
+        let offered = width > 780.0 && self.newer().is_some();
+        let offer = self.motion.ease(key("offer", 0), offered as u8 as f32, 9.0);
         // The name: the old one leaves upwards as the new one comes
         for (scene, alpha, shift) in [(self.before, 1.0 - renamed * 2.0, -16.0 * renamed), (self.scene, renamed * 2.0 - 1.0, 16.0 * (1.0 - renamed))] {
             let alpha = if self.before == self.scene { (scene == self.scene) as u8 as f32 } else { alpha };
             if alpha > 0.0 {
                 self.veil = alpha.min(1.0) * solid * start;
-                self.text(SCENES[scene].0, &self.fonts.name, rect(PAD - 2.0, y - 142.0 + shift + (1.0 - start) * 18.0, width * 0.6, 60.0), TEXT);
+                let y = y - 48.0 * offer + shift + (1.0 - start) * 18.0;
+                let (name, line) = (rect(PAD - 2.0, y - 108.0, width * 0.6, 60.0), rect(PAD, y - 52.0, width * 0.6, 22.0));
+                // A soft edge, so that it can be read on snow and blossoms too
+                let below = |r: D2D_RECT_F, by: f32| D2D_RECT_F { top: r.top + by, bottom: r.bottom + by, ..r };
+                let veil = self.veil;
+                self.veil *= 0.30;
+                for by in [1.0, 2.5] {
+                    self.text(SCENES[scene].0, &self.fonts.name, below(name, by), 0x000000);
+                    self.text(shelf::POWER_LONG[shelf::effort(scene)], &self.fonts.strong, below(line, by * 0.6), 0x000000);
+                }
+                self.veil = veil;
+                self.text(SCENES[scene].0, &self.fonts.name, name, TEXT);
+                self.text(shelf::POWER_LONG[shelf::effort(scene)], &self.fonts.strong, line, blend(TEXT, self.accent, 0.25));
             }
             if self.before == self.scene {
                 break;
@@ -464,67 +493,29 @@ impl App {
             self.veil = 1.0;
             return; // the buttons are not there to be clicked
         }
-        self.veil = solid * start;
-        // Words only where something is not as usual
-        let state = if self.running && self.settings.paused {
-            1
-        } else if self.running {
-            0
-        } else if self.starting.is_some() {
-            2
-        } else {
-            3
-        };
-        for (i, words) in ["Paused", "Starting", "Off"].into_iter().enumerate() {
-            let there = self.motion.ease(key("state", i), (state == i + 1) as u8 as f32, 9.0);
-            if there > 0.0 {
-                self.veil = solid * start * there;
-                self.fill(rect(PAD + 1.0, y - 163.5, 7.0, 7.0), 3.5, if i == 1 { self.accent } else { MUTED }, 1.0);
-                self.text(words, &self.fonts.label, rect(PAD + 17.0, y - 171.0, 260.0, 22.0), TEXT);
-            }
-        }
-        self.veil = solid * start;
-
-        let r = |x: f32, w: f32| rect(PAD + x, y - 72.0, w, 36.0);
-        if self.running {
-            let paused = self.settings.paused;
-            let (label, picture) = if paused { ("Resume", icon::PLAY) } else { ("Pause", icon::PAUSE) };
-            if self.button(r(0.0, 106.0), label, picture, true) {
-                self.switch(shell::ID_PAUSE, !paused);
-            }
-            if self.button(r(116.0, 112.0), "Turn off", icon::POWER, false) {
-                self.change(shell::ID_QUIT);
-            }
-        } else if self.starting.is_none() && self.button(r(0.0, 112.0), "Turn on", icon::POWER, true) {
-            self.start();
-        }
-        // In a narrow window the clock is there: then the mark on the tab has to do
-        if width > 780.0 && self.newer().is_some() && self.button(r(if self.running { 238.0 } else { 122.0 }, 158.0), "Update available", icon::GET, false) {
+        self.veil = solid * start * offer;
+        if offered && self.button(rect(PAD, y - 72.0, 158.0, 36.0), "Update available", icon::GET, true) {
             self.show_tab(Tab::Updates);
         }
         self.veil = 1.0;
     }
 
-    /// Where the small screen is on the page with the widgets.
-    fn screen(width: f32, height: f32, scroll: f32) -> D2D_RECT_F {
-        let room = width - 2.0 * PAD;
-        let wide = (room - ROWS - 30.0).min((height * 0.468).max(236.0) * 16.0 / 9.0);
-        // In the middle of the room beside the switches
-        rect(PAD + ROWS + 30.0 + (room - ROWS - 30.0 - wide) / 2.0, TOP + 10.0 - scroll, wide, wide * 9.0 / 16.0)
-    }
-
     /// One card per scene, or one per clock in front of the current scene.
     #[allow(clippy::too_many_arguments)]
-    fn card_grid(&mut self, width: f32, height: f32, tall: f32, scroll: f32, bottom: f32, grown: Option<D2D_RECT_F>, unit: f32) {
+    fn card_grid(&mut self, width: f32, height: f32, tall: f32, scroll: f32, bottom: f32, grown: Option<D2D_RECT_F>, unit: f32, bench: &Bench) {
         let clock_tab = self.tab == Tab::Widgets;
-        let inner = width - 2.0 * PAD;
-        let least = if inner < 900.0 { 200.0 } else { 225.0 };
-        let (count, narrowest, most) = if clock_tab { (self.looks(), least * 0.8, 6) } else { (SCENES.len(), least, 5) };
-        let columns = (((inner + GAP) / (narrowest + GAP)) as usize).clamp(1, most);
-        let card = (inner - GAP * (columns - 1) as f32) / columns as f32;
+        let shelf = if clock_tab { Vec::new() } else { self.on_shelf() };
+        let count = if clock_tab { self.looks() } else { shelf.len() };
+        // The looks of a widget lie in one long row, which slides sideways
+        let columns = if clock_tab { count.max(1) } else { Self::columns(width).0 };
+        let card = if clock_tab { bench.image * 16.0 / 9.0 } else { Self::columns(width).1 };
+        let gap = if clock_tab { bench.gap } else { GAP };
+        let strip = clock_tab.then_some(bench.sides);
         let image = card * 9.0 / 16.0;
         let row = image + LABEL + LABEL_GAP;
-        self.max_scroll = (tall + row * count.div_ceil(columns) as f32 - bottom + 6.0).max(0.0);
+        self.max_scroll = if clock_tab { 0.0 } else { (tall + row * count.div_ceil(columns) as f32 - bottom + 6.0).max(0.0) };
+        let slid = if clock_tab { self.slide(bench, count, card) } else { 0.0 };
+        let from = if clock_tab { bench.left - slid } else { PAD };
         self.scroll_to = self.scroll_to.min(self.max_scroll);
         self.grid = (self.widgets, count, columns);
         if clock_tab {
@@ -534,6 +525,11 @@ impl App {
         // Brings what the keyboard reached into view
         if std::mem::take(&mut self.reveal) {
             match self.input.focus.map(|f| f.checked_sub(self.widgets)) {
+                Some(Some(i)) if i < count && clock_tab => {
+                    let x = i as f32 * (card + gap);
+                    let room = bench.right - bench.left;
+                    self.strip_to = self.strip_to.max(x + card + 24.0 - room).min((x - 24.0).max(0.0)).clamp(0.0, self.strip_most);
+                }
                 Some(Some(i)) if i < count => {
                     let y = tall + (i / columns) as f32 * row;
                     let (low, high) = (y + row - bottom + 10.0, y - TOP - 24.0);
@@ -544,19 +540,31 @@ impl App {
             }
         }
 
-        let selected = if clock_tab { self.look_of() } else { self.settings.scene };
+        let selected = if clock_tab { self.look_of() } else { shelf.iter().position(|&s| s == self.settings.scene).unwrap_or(usize::MAX) };
+        if !clock_tab && count == 0 {
+            self.empty_shelf(width, tall - scroll);
+        }
         let on = self.running || self.starting.is_some();
-        let mut chosen = None;
+        let (mut chosen, mut over) = (None, None);
+        if let Some((left, right)) = strip {
+            let view = D2D_RECT_F { left, right, top: tall - 40.0, bottom: tall + image + 60.0 };
+            self.clip = Some(view);
+            unsafe { self.dc.PushAxisAlignedClip(&view, D2D1_ANTIALIAS_MODE_ALIASED) };
+        }
         for i in 0..count {
-            let scene = if clock_tab { self.scene } else { i };
+            let scene = if clock_tab { self.scene } else { shelf[i] };
+            let own = if clock_tab { i } else { scene };
             let (column, line) = (i % columns, i / columns);
-            let r = rect(PAD + column as f32 * (card + GAP), tall + line as f32 * row - scroll, card, image);
+            let r = rect(from + column as f32 * (card + gap), tall + line as f32 * row - scroll, card, image);
             let response = self.widget(D2D_RECT_F { bottom: r.bottom + LABEL, ..r });
-            let mut c = self.cards[i];
-            if r.bottom + LABEL < 0.0 || r.top > height {
+            if response.hover || response.focus {
+                over = Some(i);
+            }
+            let mut c = self.cards[own];
+            if r.bottom + LABEL < 0.0 || r.top > height || strip.is_some_and(|(left, right)| r.right < left - 8.0 || r.left > right + 8.0) {
                 // Out of sight: nothing to draw
                 (c.hover, c.press, c.tilt) = Default::default();
-                self.cards[i] = c;
+                self.cards[own] = c;
                 continue;
             }
             self.visible |= 1 << scene;
@@ -582,7 +590,7 @@ impl App {
             let tilt = [self.motion.go(&mut c.tilt[0], lean.0, 11.0, 0.002), self.motion.go(&mut c.tilt[1], lean.1, 11.0, 0.002)];
             let mark = self.motion.go(&mut c.chosen, (i == selected && on) as u8 as f32, 10.0, 0.003);
             let ready = self.motion.go(&mut c.shown, self.drawn[scene].is_some() as u8 as f32, 9.0, 0.003);
-            self.cards[i] = c;
+            self.cards[own] = c;
 
             let mut shown = grow(r, hover * 4.0 - press * 5.0);
             shown.top += (1.0 - arrived) * 30.0 - hover * 2.0;
@@ -604,6 +612,7 @@ impl App {
                 },
                 view: self.thumbs[scene].view.clone(),
                 margin: 48.0 * unit,
+                sides: strip.map(|(left, right)| (left * unit, right * unit)),
             });
 
             // Words fade out at both ends of the window, and under a picture that grows
@@ -632,13 +641,14 @@ impl App {
                 self.outline(grow(shown, 7.0), 18.0, 2.0, TEXT, 1.0);
             }
             let name = match self.picked {
-                _ if !clock_tab => SCENES[i].0,
+                _ if !clock_tab => SCENES[scene].0,
                 widgets::CLOCK => clock::choice_name(i + 1),
                 _ => widgets::skin::STYLES[i],
             };
-            let y = r.bottom + 7.0 + (1.0 - arrived) * 30.0;
-            self.text(name, &self.fonts.strong, rect(r.left + 3.0, y, card - 66.0, 26.0), blend(blend(MUTED, TEXT, 0.55 + 0.45 * hover), TEXT, mark));
-            if mark > 0.0 {
+            let y = r.bottom + if clock_tab { 3.0 } else { 7.0 } + (1.0 - arrived) * 30.0;
+            self.text(name, &self.fonts.strong, rect(r.left + 3.0, y, card - if clock_tab { 6.0 - gap } else { 66.0 }, 26.0),
+                blend(blend(MUTED, TEXT, 0.55 + 0.45 * hover), if clock_tab { self.accent } else { TEXT }, mark));
+            if mark > 0.0 && !clock_tab {
                 let badge = rect(r.right - 38.0, y + 2.5, 38.0, 21.0);
                 self.fill(badge, 6.0, self.accent, 0.22 * mark);
                 let veil = self.veil;
@@ -646,10 +656,34 @@ impl App {
                 self.text("On", &self.fonts.centered, badge, self.accent);
                 self.veil = veil;
             }
-            self.veil = 1.0;
-            if response.clicked {
-                chosen = Some((i, shown));
+            let mut hearted = false;
+            if !clock_tab {
+                // How much work it is, as far as there is room beside the name
+                let power = shelf::POWER[shelf::effort(scene)];
+                let room = card - self.wide_of(name, &self.fonts.strong) - 16.0;
+                let veil = self.veil;
+                if self.wide_of(power, &self.fonts.small) < room {
+                    self.veil *= 1.0 - mark;
+                    self.text(power, &self.fonts.right_small, rect(r.right - 110.0, y + 1.0, 107.0, 26.0), blend(MUTED, TEXT, 0.4 * hover));
+                }
+                self.veil = arrived * ready * edge(shown.top + 24.0) * if covered || grown.is_some_and(|g| contains(&g, middle)) { 0.0 } else { 1.0 };
+                hearted = self.heart(scene, shown, hover);
+                self.veil = veil;
             }
+            self.veil = 1.0;
+            if hearted {
+                self.like(scene);
+            } else if response.clicked {
+                chosen = Some((own, shown));
+            }
+        }
+        if strip.is_some() {
+            unsafe { self.dc.PopAxisAlignedClip() };
+            self.clip = None;
+        }
+        if clock_tab {
+            let look = over.filter(|_| self.growing.is_none());
+            self.trying = look.map(|i| (i, self.trying.filter(|t| t.0 == i).map_or(0.0, |t| t.1) + self.motion.dt));
         }
         let Some((i, from)) = chosen else { return };
         if clock_tab {
@@ -661,66 +695,6 @@ impl App {
         }
         if !self.running && self.starting.is_none() {
             self.start();
-        }
-    }
-
-    /// Where each setting goes in the dock: it wraps onto more lines when the window is narrow.
-    fn dock_places(&self, width: f32) -> ([Point; 5], [f32; 5], usize) {
-        let items: [f32; 5] = match self.tab {
-            Tab::Scenes => [280.0, 306.0, 160.0, 170.0, 0.0],
-            Tab::Widgets => [140.0, 264.0, 166.0, 146.0, 0.0],
-            Tab::Updates => [200.0, 440.0, 0.0, 0.0, 0.0],
-        };
-        let mut places = [(0.0, 0.0); 5];
-        let (mut x, mut line) = (0.0, 0);
-        for (place, w) in places.iter_mut().zip(items) {
-            if w > 0.0 && x > 0.0 && x + w > width - 2.0 * PAD - 8.0 {
-                x = 0.0;
-                line += 1;
-            }
-            *place = (PAD + 4.0 + x, line as f32 * 42.0);
-            x += w + 22.0;
-        }
-        (places, items, line + 1)
-    }
-
-    fn draw_dock(&mut self, dock: D2D_RECT_F, places: [Point; 5], items: [f32; 5]) {
-        self.fill(dock, 16.0, blend(PANEL, self.accent, 0.05), 0.985);
-        self.outline(grow(dock, -0.5), 16.0, 1.0, 0xFFFFFF, 0.10);
-        // What belongs to another tab comes in softly
-        let here = if self.motion.still { 1.0 } else { settle(self.tab_age / 0.45) };
-        self.motion.moving |= here < 1.0;
-        self.veil = here;
-        let top = dock.top + 14.0 + (1.0 - here) * 8.0;
-        unsafe { self.dc.PushAxisAlignedClip(&dock, D2D1_ANTIALIAS_MODE_ALIASED) };
-        match self.tab {
-            Tab::Scenes => self.scene_dock(top, places, items),
-            Tab::Widgets => self.widget_dock(top, places, items),
-            Tab::Updates => self.update_dock(top, places, items),
-        }
-        unsafe { self.dc.PopAxisAlignedClip() };
-        self.veil = 1.0;
-    }
-
-    fn scene_dock(&mut self, top: f32, places: [Point; 5], items: [f32; 5]) {
-        let (x, y) = places[0];
-        self.text("Frame rate", &self.fonts.body, rect(x, top + y, 78.0, 34.0), MUTED);
-        if let Some(i) = self.segments(x + 78.0, top + y, 49.0, &FPS.map(|f| f.to_string()), self.settings.fps) {
-            self.change(shell::ID_FPS + i as u32);
-        }
-        let (x, y) = places[1];
-        self.text("Sharpness", &self.fonts.body, rect(x, top + y, 78.0, 34.0), MUTED);
-        let labels = QUALITY.map(|q| q.0.split(' ').next().unwrap_or_default().to_string());
-        if let Some(i) = self.segments(x + 78.0, top + y, 74.0, &labels, self.settings.quality) {
-            self.change(shell::ID_QUALITY + i as u32);
-        }
-        let (x, y) = places[2];
-        if self.toggle(x, top + y, items[2], "Pause on battery", self.settings.pause_on_battery) {
-            self.switch(shell::ID_BATTERY, !self.settings.pause_on_battery);
-        }
-        let (x, y) = places[3];
-        if self.toggle(x, top + y, items[3], "Start with Windows", self.autostart) {
-            self.switch(shell::ID_AUTOSTART, !self.autostart);
         }
     }
 
@@ -762,7 +736,7 @@ impl App {
             self.clocks.key = Some(key);
             let settings = self.settings;
             self.clocks.painter = Some(Painter::new(count, move |i| {
-                if kind != widgets::CLOCK || i == 0 {
+                if kind != widgets::CLOCK || i == 0 || i > clock::PETAL {
                     return widgets::card(scene, &settings, kind, i, (height * 16.0 / 9.0, height));
                 }
                 let style = clock::style_for(i + 1, scene)?;

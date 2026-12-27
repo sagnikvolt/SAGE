@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod clock;
+mod day;
 mod desk;
 mod gallery;
 mod gfx;
@@ -24,7 +25,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // `extras` is set by build.rs when the private scenes are there. They are not in the public code.
-pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 24 } else { 19 }] = [
+pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 50 } else { 45 }] = [
     ("Aurora", include_bytes!(concat!(env!("OUT_DIR"), "/aurora.cso"))),
     ("Silk", include_bytes!(concat!(env!("OUT_DIR"), "/silk.cso"))),
     ("Sunset", include_bytes!(concat!(env!("OUT_DIR"), "/sunset.cso"))),
@@ -54,10 +55,37 @@ pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 24 } else { 19 }] = [
     ("Midnight Pursuit", include_bytes!(concat!(env!("OUT_DIR"), "/pursuit.cso"))),
     #[cfg(extras)]
     ("Crowfall", include_bytes!(concat!(env!("OUT_DIR"), "/crowfall.cso"))),
+    ("Glacier Milk", include_bytes!(concat!(env!("OUT_DIR"), "/petal0.cso"))),
+    ("Saffron Dunes", include_bytes!(concat!(env!("OUT_DIR"), "/petal1.cso"))),
+    ("Gull Point", include_bytes!(concat!(env!("OUT_DIR"), "/petal2.cso"))),
+    ("Matcha Valley", include_bytes!(concat!(env!("OUT_DIR"), "/petal3.cso"))),
+    ("Sunday Balloons", include_bytes!(concat!(env!("OUT_DIR"), "/petal4.cso"))),
+    ("Olive Summer", include_bytes!(concat!(env!("OUT_DIR"), "/petal5.cso"))),
+    ("Poppy Diary", include_bytes!(concat!(env!("OUT_DIR"), "/petal6.cso"))),
+    ("Wisteria Rain", include_bytes!(concat!(env!("OUT_DIR"), "/petal7.cso"))),
+    ("Lotus Hour", include_bytes!(concat!(env!("OUT_DIR"), "/petal8.cso"))),
+    ("Daisy Chain", include_bytes!(concat!(env!("OUT_DIR"), "/petal9.cso"))),
+    ("Wild Oats", include_bytes!(concat!(env!("OUT_DIR"), "/petal10.cso"))),
+    ("Catnap", include_bytes!(concat!(env!("OUT_DIR"), "/petal11.cso"))),
+    ("Cafe Apricot", include_bytes!(concat!(env!("OUT_DIR"), "/petal12.cso"))),
+    ("Canal Glass", include_bytes!(concat!(env!("OUT_DIR"), "/petal13.cso"))),
+    ("Blue Roofs", include_bytes!(concat!(env!("OUT_DIR"), "/petal14.cso"))),
+    ("Wish Festival", include_bytes!(concat!(env!("OUT_DIR"), "/petal15.cso"))),
+    ("Opal Orbit", include_bytes!(concat!(env!("OUT_DIR"), "/petal16.cso"))),
+    ("Cloud Cradle", include_bytes!(concat!(env!("OUT_DIR"), "/petal17.cso"))),
+    ("Starwhale", include_bytes!(concat!(env!("OUT_DIR"), "/petal18.cso"))),
+    ("Gold Eclipse", include_bytes!(concat!(env!("OUT_DIR"), "/petal19.cso"))),
+    ("Perseid", include_bytes!(concat!(env!("OUT_DIR"), "/petal20.cso"))),
+    ("Porcelain", include_bytes!(concat!(env!("OUT_DIR"), "/petal21.cso"))),
+    ("Rose Organza", include_bytes!(concat!(env!("OUT_DIR"), "/petal22.cso"))),
+    ("Pearl Bath", include_bytes!(concat!(env!("OUT_DIR"), "/petal23.cso"))),
+    ("Malachite", include_bytes!(concat!(env!("OUT_DIR"), "/petal24.cso"))),
+    ("Papillon", include_bytes!(concat!(env!("OUT_DIR"), "/petal25.cso"))),
 ];
 #[cfg(extras)]
 const ART_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/artwork.cso"));
-const ART: [&[u8]; if cfg!(extras) { 4 } else { 0 }] = [
+const PRIVATE_ART: usize = if cfg!(extras) { 4 } else { 0 };
+const ART: [&[u8]; PRIVATE_ART + 8] = [
     #[cfg(extras)]
     include_bytes!("../art/voyage.png"),
     #[cfg(extras)]
@@ -66,6 +94,14 @@ const ART: [&[u8]; if cfg!(extras) { 4 } else { 0 }] = [
     include_bytes!("../art/forest.png"),
     #[cfg(extras)]
     include_bytes!("../art/itachi.png"),
+    include_bytes!("petal/3.jpg"),
+    include_bytes!("petal/5.jpg"),
+    include_bytes!("petal/7.jpg"),
+    include_bytes!("petal/10.jpg"),
+    include_bytes!("petal/11.jpg"),
+    include_bytes!("petal/12.jpg"),
+    include_bytes!("petal/13.jpg"),
+    include_bytes!("petal/15.jpg"),
 ];
 // Gallery positions are stable across upgrades, even for nonadjacent paintings.
 const ART_SCENES: [usize; ART.len()] = [
@@ -73,13 +109,21 @@ const ART_SCENES: [usize; ART.len()] = [
     #[cfg(extras)] 19,
     #[cfg(extras)] 20,
     #[cfg(extras)] 23,
+    SCENES.len() - 23, // Matcha Valley
+    SCENES.len() - 21, // Olive Summer
+    SCENES.len() - 19, // Wisteria Rain
+    SCENES.len() - 16, // Wild Oats
+    SCENES.len() - 15, // Catnap
+    SCENES.len() - 14, // Cafe Apricot
+    SCENES.len() - 13, // Canal Glass
+    SCENES.len() - 11, // Wish Festival
 ];
 pub const FPS: [u32; 4] = [15, 24, 30, 60];
 /// Render resolution, as a percentage of the screen in each direction.
 pub const QUALITY: [(&str, u32); 3] = [("Low (50%)", 50), ("Medium (75%)", 75), ("Full (100%)", 100)];
 
 /// `Settings::bars` with every scene.
-pub const ALL_BARS: u32 = (1 << SCENES.len()) - 1;
+pub const ALL_BARS: u64 = (1 << SCENES.len()) - 1;
 
 /// How often to look again at whether the desktop can be seen.
 const CHECK_MS: u32 = 500;
@@ -103,15 +147,22 @@ pub struct Settings {
     /// Where the user dragged the clock, the use of the PC and the battery to, in each scene. Goes before `clock_place`.
     pub spots: [[Option<clock::Spot>; SCENES.len()]; widgets::ALL],
     pub clock_size: usize,
+    /// How large each widget is in each scene, in percent, on top of `clock_size`.
+    pub sizes: [[u8; SCENES.len()]; widgets::ALL],
     pub h24: bool,
     pub date: bool,
     /// One bit for each scene that shows how much of the computer it uses.
-    pub bars: u32,
+    pub bars: u64,
+    /// One bit for each favourite scene.
+    pub liked: u64,
     /// All widgets: the clock, the use of the PC and the battery.
     pub widgets: bool,
     pub battery: bool,
     /// Whether to look for a new version every day.
     pub updates: bool,
+    /// Whether the wallpaper follows the day, and the part of the day it was last changed for. See `day`.
+    pub auto: bool,
+    pub auto_slot: u32,
     /// One bit for each of the other widgets that is on, from `widgets::DATE`.
     pub more: u32,
     /// For each widget one of `skin::STYLES` (the clock has its own) and of `widgets::TINTS`.
@@ -134,6 +185,12 @@ fn spot_key(kind: usize) -> String {
 }
 /// Likewise; written for the scenes without the usage bars.
 const BARS_KEY: &str = "usage_on_";
+/// Likewise, for the favourites.
+const LIKED_KEY: &str = "favourite_";
+/// Likewise, after a widget's name: how large it is there.
+fn size_key(kind: usize) -> String {
+    format!("size_{}_on_", widgets::KINDS[kind].1)
+}
 
 impl Settings {
     fn path() -> PathBuf {
@@ -150,17 +207,23 @@ impl Settings {
             clock_place: 0,
             spots: [[None; SCENES.len()]; widgets::ALL],
             clock_size: 1,
+            sizes: [[widgets::USUAL; SCENES.len()]; widgets::ALL],
             h24: clock::system_h24(),
             date: true,
             bars: ALL_BARS,
+            liked: 0,
             widgets: true,
             battery: true,
             updates: true,
+            auto: false,
+            auto_slot: 0,
             more: 0,
             styles: [0; widgets::ALL],
             tints: [0; widgets::ALL],
         };
         let keys: Vec<String> = (0..widgets::ALL).map(spot_key).collect();
+        let size_keys: Vec<String> = (0..widgets::ALL).map(size_key).collect();
+        let scene = |name: &str| SCENES.iter().position(|scene| scene.0 == name);
         let kind = |name: &str| widgets::KINDS.iter().position(|k| k.1 == name);
         for line in fs::read_to_string(Self::path()).unwrap_or_default().lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
@@ -179,6 +242,16 @@ impl Settings {
                 continue;
             }
             let Ok(n) = value.trim().parse::<usize>() else { continue };
+            if let Some((kind, name)) = size_keys.iter().enumerate().find_map(|(i, k)| Some((i, key.strip_prefix(k.as_str())?))) {
+                if let Some(i) = scene(name) {
+                    s.sizes[kind][i] = widgets::fair(n);
+                }
+                continue;
+            }
+            if let Some(i) = key.strip_prefix(LIKED_KEY).and_then(scene).filter(|_| n != 0) {
+                s.liked |= 1 << i;
+                continue;
+            }
             if let Some(kind) = key.strip_prefix("widget_").and_then(kind).filter(|&k| k >= widgets::DATE) {
                 s.more = s.more & !(1 << kind) | ((n != 0) as u32) << kind;
             } else if let Some(kind) = key.strip_prefix("style_").and_then(kind).filter(|_| n < widgets::skin::STYLES.len()) {
@@ -198,6 +271,8 @@ impl Settings {
                 "widgets" => s.widgets = n != 0,
                 "battery" => s.battery = n != 0,
                 "check_updates" => s.updates = n != 0,
+                "follow_day" => s.auto = n != 0,
+                "follow_day_since" => s.auto_slot = n as u32,
                 "pause_on_battery" => s.pause_on_battery = n != 0,
                 _ => {}
             }
@@ -228,9 +303,22 @@ impl Settings {
             | (self.h24 as isize) << 29
             | (self.date as isize) << 30
     }
-    /// The rest: which scenes show the usage bars. Never 0.
+    /// The rest: which scenes show the usage bars, which are favourites, and whether the wallpaper follows the day. Never 0.
     fn pack_bars(&self) -> isize {
-        1 << 32 | self.bars as isize
+        1 << 32 | (self.auto as isize) << 33 | (self.bars & 0xffffffff) as isize | ((self.liked & 0xffffff) as isize) << 34
+    }
+    pub fn unpack_bars(&mut self, v: isize) {
+        (self.bars, self.auto, self.liked) = (v as u32 as u64, v >> 33 & 1 != 0, (v >> 34) as u64 & 0xffffff);
+    }
+    // Keep query 1 compatible with the original 24 scenes. Query 4 carries the upper masks.
+    fn pack_upper(&self) -> isize {
+        (1 << 60) | (self.bars >> 32) as isize | ((self.liked >> 24) << 24) as isize
+    }
+    fn unpack_upper(&mut self, v: isize) {
+        if v >> 60 == 1 {
+            self.bars |= ((v as u64 & 0xffffff) << 32) & ALL_BARS;
+            self.liked |= v as u64 & ALL_BARS & !0xffffff;
+        }
     }
     /// The two other widgets: whether they are shown, and where in the current scene. Never 0.
     fn pack_spots(&self) -> isize {
@@ -261,13 +349,15 @@ impl Settings {
     /// The look of one widget, and whether and where it is in the current scene. Never 0.
     fn pack_kind(&self, kind: usize) -> isize {
         let spot = self.spots[kind][self.scene].map_or(0, |at| 1 << 10 | (shell::spot_code(at) as isize) << 11);
-        1 | ((self.more >> kind & 1) as isize) << 1 | (self.styles[kind] as isize) << 2 | (self.tints[kind] as isize) << 6 | spot
+        let size = (self.sizes[kind][self.scene] as isize) << 38;
+        1 | ((self.more >> kind & 1) as isize) << 1 | (self.styles[kind] as isize) << 2 | (self.tints[kind] as isize) << 6 | spot | size
     }
     pub fn unpack_kind(&mut self, kind: usize, v: isize) {
         self.more = self.more & !(1 << kind) | ((v >> 1 & 1) as u32) << kind;
         self.styles[kind] = (v >> 2 & 15) as u8 % widgets::skin::STYLES.len() as u8;
         self.tints[kind] = (v >> 6 & 15) as u8 % widgets::TINTS.len() as u8;
         self.spots[kind][self.scene] = (v >> 10 & 1 != 0).then(|| shell::spot_from((v >> 11) as u32));
+        self.sizes[kind][self.scene] = widgets::fair((v >> 38 & 255) as usize);
     }
     /// Different whenever one of the `pack_kind` is. Never 0.
     pub fn pack_more(&self) -> isize {
@@ -292,12 +382,16 @@ impl Settings {
             clock_place: (v >> 25 & 3) as usize % clock::PLACES,
             spots,
             clock_size: (v >> 27 & 3) as usize % clock::SIZES.len(),
+            sizes: [[widgets::USUAL; SCENES.len()]; widgets::ALL],
             h24: v >> 29 & 1 != 0,
             date: v >> 30 & 1 != 0,
             bars: ALL_BARS,
+            liked: 0,
             widgets: true,
             battery: true,
             updates: v >> 3 & 1 != 0,
+            auto: false,
+            auto_slot: 0,
             more: 0,
             styles: [0; widgets::ALL],
             tints: [0; widgets::ALL],
@@ -307,6 +401,10 @@ impl Settings {
         let spots = self.spots.iter().enumerate().flat_map(|(kind, spots)| {
             SCENES.iter().zip(spots).filter_map(move |(s, at)| at.map(|(x, y)| format!("{}{}={x},{y}\n", spot_key(kind), s.0)))
         });
+        let sizes = self.sizes.iter().enumerate().flat_map(|(kind, sizes)| {
+            SCENES.iter().zip(sizes).filter(|(_, &n)| n != widgets::USUAL).map(move |(s, n)| format!("{}{}={n}\n", size_key(kind), s.0))
+        });
+        let liked = SCENES.iter().enumerate().filter(|(i, _)| self.liked >> i & 1 != 0).map(|(_, s)| format!("{LIKED_KEY}{}=1\n", s.0));
         let looks = widgets::KINDS.iter().enumerate().flat_map(|(kind, (_, key))| {
             let on = (kind >= widgets::DATE && self.shows(kind)).then(|| format!("widget_{key}=1\n"));
             let look = |name: &str, n: u8| (n != 0).then(|| format!("{name}_{key}={n}\n"));
@@ -316,11 +414,11 @@ impl Settings {
         let text = format!(
             "scene={}\nfps={}\nquality={}\npause_on_battery={}\n\
              clock={}\nclock_place={}\nclock_size={}\nclock_24h={}\nclock_date={}\n\
-             widgets={}\nbattery={}\ncheck_updates={}\n",
+             widgets={}\nbattery={}\ncheck_updates={}\nfollow_day={}\nfollow_day_since={}\n",
             self.scene, FPS[self.fps], QUALITY[self.quality].1, self.pause_on_battery as u8,
             self.clock, self.clock_place, self.clock_size, self.h24 as u8, self.date as u8,
-            self.widgets as u8, self.battery as u8, self.updates as u8
-        ) + &spots.chain(hidden).chain(looks).collect::<String>() + &format!("name={}\n", Self::name());
+            self.widgets as u8, self.battery as u8, self.updates as u8, self.auto as u8, self.auto_slot
+        ) + &spots.chain(sizes).chain(hidden).chain(liked).chain(looks).collect::<String>() + &format!("name={}\n", Self::name());
         let _ = fs::write(Self::path(), text);
     }
 }
@@ -343,6 +441,7 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     1 => (*settings).pack_bars(),
                     2 => (*settings).pack_spots(),
                     3 => (*settings).pack_more(),
+                    4 => (*settings).pack_upper(),
                     n if (shell::ASK_KIND..shell::ASK_KIND + widgets::ALL).contains(&n) => (*settings).pack_kind(n - shell::ASK_KIND),
                     _ => (*settings).pack(),
                 });
@@ -473,6 +572,10 @@ fn run() -> Result<()> {
 
             if last_check.map_or(true, |t| t.elapsed().as_millis() >= CHECK_MS as u128) {
                 last_check = Some(Instant::now());
+                if settings.follow_day(day::now()) {
+                    settings.save();
+                    redraw = true;
+                }
                 if watch.step(settings.updates, control) {
                     noticed = false;
                 }
@@ -643,7 +746,10 @@ mod tests {
         let mut s = Settings::load();
         assert_eq!(s.bars, ALL_BARS);
         shell::apply(shell::ID_BARS + 2 | shell::SET_OFF, &mut s);
-        assert_eq!((s.bars, s.pack_bars() as u32), (ALL_BARS & !4, ALL_BARS & !4));
+        let mut copy = Settings::unpack(s.pack());
+        copy.unpack_bars(s.pack_bars());
+        copy.unpack_upper(s.pack_upper());
+        assert_eq!((s.bars, copy.bars), (ALL_BARS & !4, ALL_BARS & !4));
         shell::apply(shell::ID_BARS + 2, &mut s); // flips it back, as the tray menu does
         assert_eq!(s.bars, ALL_BARS);
         shell::apply(shell::ID_ALL_BARS | shell::SET_OFF, &mut s);
@@ -667,6 +773,51 @@ mod tests {
         assert_eq!((copy.spots[1][0], copy.spots[2][0]), (Some((10_000, 0)), Some((1, 10_000))));
         shell::apply(shell::ID_PUT_BACK, &mut s);
         assert_eq!(s.spots, [[None; SCENES.len()]; widgets::ALL]);
+    }
+
+    #[test]
+    fn every_gallery_bit_survives_messages() {
+        let mut s = Settings::load();
+        for i in 0..SCENES.len() {
+            s.scene = i;
+            s.auto = i % 2 == 0;
+            s.liked = 1 << i;
+            s.bars = ALL_BARS ^ s.liked;
+            let mut copy = Settings::unpack(s.pack());
+            copy.unpack_bars(s.pack_bars());
+            copy.unpack_upper(s.pack_upper());
+            assert_eq!((copy.scene, copy.auto, copy.liked, copy.bars), (i, s.auto, s.liked, s.bars));
+        }
+    }
+
+    #[test]
+    fn sizes_and_favourites_survive_messages() {
+        let mut s = Settings::load();
+        let (before, last) = (s.pack_more(), SCENES.len() as u32 - 1);
+        shell::apply(shell::ID_SCENE + last, &mut s);
+        for kind in 0..widgets::ALL {
+            shell::apply(shell::size_id(kind, 60 + kind as u8 * 5), &mut s);
+            shell::apply(shell::spot_id(kind, (10_000, kind as u16)), &mut s);
+        }
+        shell::apply(shell::ID_LIKE + last | shell::SET_ON, &mut s);
+        shell::apply(shell::ID_LIKE, &mut s);
+        assert_ne!(s.pack_more(), before);
+        let mut copy = Settings::unpack(s.pack());
+        copy.unpack_bars(s.pack_bars());
+        copy.unpack_upper(s.pack_upper());
+        (0..widgets::ALL).for_each(|kind| copy.unpack_kind(kind, s.pack_kind(kind)));
+        assert_eq!((copy.sizes, copy.spots, copy.liked, copy.bars, copy.auto), (s.sizes, s.spots, 1 | 1 << last, ALL_BARS, false));
+        // On all wallpapers, taken away one by one, and all at once
+        shell::apply(shell::ID_EVERY, &mut s);
+        assert!((0..widgets::ALL).all(|k| s.sizes[k] == [60 + k as u8 * 5; SCENES.len()] && s.spots[k] == [Some((10_000, k as u16)); SCENES.len()]));
+        shell::apply(shell::unplace_id(13), &mut s);
+        assert_eq!((s.spots[13][last as usize], s.spots[13][0], s.spots[12][last as usize]), (None, Some((10_000, 13)), Some((10_000, 12))));
+        shell::apply(shell::ID_PUT_BACK, &mut s);
+        assert!((0..widgets::ALL).all(|k| s.sizes[k][last as usize] == widgets::USUAL && s.spots[k][last as usize].is_none() && s.spots[k][0].is_some()));
+        // Nonsense is made harmless
+        shell::apply(shell::size_id(0, 255), &mut s);
+        shell::apply(shell::size_id(15, 100), &mut s);
+        assert_eq!(s.sizes[0][s.scene], widgets::LARGEST);
     }
 
     #[test]

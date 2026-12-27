@@ -63,6 +63,11 @@ fn main() {
         shaders.extend(["quest", "artwork", "sunny", "journey", "crowfall"].map(|name| (name, "ps_4_0")));
     }
     // The app's window has a file of its own.
+    println!("cargo:rerun-if-changed=src/petal.hlsl");
+    let petal = fs::read("src/petal.hlsl").unwrap();
+    for i in 0..26 {
+        compile(&petal, &out, &format!("petal{i}"), "ps_4_0");
+    }
     let interface = fs::read("src/interface.hlsl").unwrap();
     for entry in ["panel", "soften", "ambient", "emblem"] {
         compile(&interface, &out, entry, "ps_4_0");

@@ -9,9 +9,11 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 
-pub const STYLES: [&str; 15] = [
+pub const PETAL: usize = 15;
+pub const STYLES: [&str; PETAL + 6] = [
     "Nordic", "Stack", "Horizon", "Words", "Orbit", "Tide", "Frost", "Glade", "Neon", "Haiku", "Pixel", "Comic",
     "Compass", "Dusk", "Lantern",
+    "Ridgeline", "Folio", "Astrolabe", "Postmark", "Wreath", "Duet",
 ];
 /// The style designed for each scene.
 const MATCH: [usize; crate::SCENES.len()] = [
@@ -29,6 +31,7 @@ const MATCH: [usize; crate::SCENES.len()] = [
     8, // Midnight Pursuit
     #[cfg(extras)]
     9, // Crowfall
+    6, 2, 5, 7, 2, 9, 9, 1, 5, 7, 3, 3, 1, 5, 6, 7, 4, 1, 4, 4, 0, 9, 1, 6, 0, 9,
 ];
 /// `Settings::clock`: 0 is off, 1 follows the scene, and from 2 on it is a fixed style.
 pub const CHOICES: usize = STYLES.len() + 2;
@@ -110,6 +113,32 @@ const LOOKS: [Look; crate::SCENES.len()] = [
     look(0xECFAFF, 0xFF4671, 0x4EEAFF, 0x06091D, 1.0, (0.17, 0.15)), // Midnight Pursuit
     #[cfg(extras)]
     look(0xFFE8CF, 0xFF7766, 0xFFCA80, 0x200D25, 1.0, (0.47, 0.13)), // Crowfall
+    look(0x30253D, 0x679EB0, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Glacier Milk
+    look(0x30253D, 0xAB5042, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Saffron Dunes
+    look(0x30253D, 0x468399, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Gull Point
+    look(0x30253D, 0x416650, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Matcha Valley
+    look(0x30253D, 0xAD5176, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Sunday Balloons
+    look(0x30253D, 0xA55A36, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Olive Summer
+    look(0x30253D, 0xB34245, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Poppy Diary
+    look(0x30253D, 0x70518E, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Wisteria Rain
+    look(0xFFF5EF, 0xFFAAB4, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Lotus Hour
+    look(0x30253D, 0x425E5C, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Daisy Chain
+    look(0x30253D, 0x975E39, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Wild Oats
+    look(0xFFF5EF, 0xFCD698, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Catnap
+    look(0x30253D, 0x9E4944, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Cafe Apricot
+    look(0xFFF5EF, 0xFFBE99, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Canal Glass
+    look(0x30253D, 0x2C6599, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Blue Roofs
+    look(0xFFF5EF, 0xFFB36F, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Wish Festival
+    look(0xFFF5EF, 0xF3C4FA, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Opal Orbit
+    look(0xFFF5EF, 0xFFE4AB, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Cloud Cradle
+    look(0xFFF5EF, 0x83F2F5, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Starwhale
+    look(0xFFF5EF, 0xFEC589, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Gold Eclipse
+    look(0xFFF5EF, 0xC7C7FF, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Perseid
+    look(0x30253D, 0x395DA0, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Porcelain
+    look(0x30253D, 0x8F435B, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Rose Organza
+    look(0x30253D, 0x5B687D, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Pearl Bath
+    look(0xFFF5EF, 0xF7D9A1, 0xBCDDEE, 0x110F25, 0.9, (0.20, 0.25)), // Malachite
+    look(0x30253D, 0x95435E, 0x495569, 0xFFF5E5, 0.8, (0.20, 0.25)), // Papillon
 ];
 
 // ---- drawing ----

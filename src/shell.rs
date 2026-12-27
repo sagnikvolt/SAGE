@@ -1,5 +1,5 @@
 //! Everything that touches Explorer: the desktop window, the tray icon and its menu.
-use crate::{clock, store, update, widgets, Settings, ALL_BARS, FPS, QUALITY, SCENES};
+use crate::{clock, day, store, update, widgets, Settings, ALL_BARS, FPS, QUALITY, SCENES};
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -43,6 +43,10 @@ pub const ID_AUTO_UPDATE: u32 = 12;
 pub const ID_UPDATES: u32 = 13;
 /// `sage.desk` has changed.
 pub const ID_DESK: u32 = 14;
+/// Whether the wallpaper follows the day.
+pub const ID_AUTO: u32 = 15;
+/// Every wallpaper gets the places and sizes of this one.
+pub const ID_EVERY: u32 = 16;
 /// Added to a switch's ID to set it, instead of flipping it. Repeating these is harmless.
 pub const SET_OFF: u32 = 1 << 16;
 pub const SET_ON: u32 = 2 << 16;
@@ -59,6 +63,8 @@ pub const ID_BARS: u32 = 700;
 /// A widget's own switch; for the clock use `ID_CLOCK`.
 pub const ID_KIND: u32 = 800;
 /// Then the widget times 16, then its style or colour.
+/// Favourites.
+pub const ID_LIKE: u32 = 900;
 pub const ID_STYLE: u32 = 1000;
 pub const ID_TINT: u32 = 1300;
 
@@ -269,6 +275,7 @@ pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
             item(m, ID_SCENE + i as u32, name, i == s.scene);
         }
         AppendMenuW(m, MF_SEPARATOR, 0, None)?;
+        item(m, ID_AUTO, "Bright by day, calm at night", s.auto);
         let clocks: Vec<String> = (0..clock::CHOICES).map(|i| clock::choice_name(i).to_string()).collect();
         item(m, ID_WIDGETS, "Show widgets", s.widgets);
         submenu(m, w!("Clock"), ID_CLOCK, &clocks, s.clock)?;
@@ -306,6 +313,16 @@ pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
 /// The command that puts a widget here in the current scene.
 pub fn spot_id(kind: usize, spot: clock::Spot) -> u32 {
     ID_SPOT | (kind as u32) << 27 | spot_code(spot)
+}
+
+/// The command that gives a widget this size in the current scene, in percent. It takes the number of a widget that is not there.
+pub fn size_id(kind: usize, percent: u8) -> u32 {
+    ID_SPOT | 15 << 27 | (kind as u32) << 8 | percent as u32
+}
+
+/// The command that puts a widget back where it belongs in the current scene.
+pub fn unplace_id(kind: usize) -> u32 {
+    ID_SPOT | 14 << 27 | kind as u32
 }
 
 /// A place in 27 bits.
@@ -353,8 +370,22 @@ pub fn bare_desktop(at: POINT) -> bool {
 
 pub fn apply(id: u32, s: &mut Settings) {
     if id & ID_SPOT != 0 {
-        if let Some(spots) = s.spots.get_mut((id >> 27 & 15) as usize) {
-            spots[s.scene] = Some(spot_from(id));
+        match id >> 27 & 15 {
+            15 => {
+                if let Some(sizes) = s.sizes.get_mut((id >> 8 & 255) as usize) {
+                    sizes[s.scene] = widgets::fair((id & 255) as usize);
+                }
+            }
+            14 => {
+                if let Some(spots) = s.spots.get_mut((id & 255) as usize) {
+                    spots[s.scene] = None;
+                }
+            }
+            kind => {
+                if let Some(spots) = s.spots.get_mut(kind as usize) {
+                    spots[s.scene] = Some(spot_from(id));
+                }
+            }
         }
         return;
     }
@@ -369,9 +400,20 @@ pub fn apply(id: u32, s: &mut Settings) {
         ID_WIDGETS => s.widgets = switch(s.widgets),
         ID_CHARGE => s.battery = switch(s.battery),
         ID_AUTO_UPDATE => s.updates = switch(s.updates),
+        ID_AUTO => {
+            (s.auto, s.auto_slot) = (switch(s.auto), 0);
+            s.follow_day(day::now());
+        }
         ID_PUT_BACK => {
             s.spots.iter_mut().for_each(|spots| spots[s.scene] = None);
+            s.sizes.iter_mut().for_each(|sizes| sizes[s.scene] = widgets::USUAL);
             s.clock_place = 0;
+        }
+        ID_EVERY => {
+            for kind in 0..widgets::ALL {
+                s.spots[kind] = [s.spots[kind][s.scene]; SCENES.len()];
+                s.sizes[kind] = [s.sizes[kind][s.scene]; SCENES.len()];
+            }
         }
         ID_AUTOSTART => set_autostart(switch(autostart())),
         _ => {
@@ -379,6 +421,7 @@ pub fn apply(id: u32, s: &mut Settings) {
             if let Some(n) = pick(ID_SCENE, SCENES.len()) {
                 s.scene = n;
                 s.paused = false; // choosing a scene means wanting to see it
+                s.auto_slot = day::now(); // and to keep it for now
             } else if let Some(n) = pick(ID_FPS, FPS.len()) {
                 s.fps = n;
             } else if let Some(n) = pick(ID_QUALITY, QUALITY.len()) {
@@ -392,12 +435,15 @@ pub fn apply(id: u32, s: &mut Settings) {
                 s.clock_size = n;
             } else if let Some(n) = pick(ID_BARS, SCENES.len()) {
                 let on = switch(s.bars >> n & 1 != 0);
-                s.bars = s.bars & !(1 << n) | (on as u32) << n;
+                s.bars = s.bars & !(1 << n) | (on as u64) << n;
+            } else if let Some(n) = pick(ID_LIKE, SCENES.len()) {
+                let on = switch(s.liked >> n & 1 != 0);
+                s.liked = s.liked & !(1 << n) | (on as u64) << n;
             } else if let Some(n) = pick(ID_KIND, widgets::ALL) {
                 let on = switch(s.shows(n));
                 match n {
                     widgets::CLOCK => {}
-                    widgets::USAGE => s.bars = s.bars & !(1 << s.scene) | (on as u32) << s.scene,
+                    widgets::USAGE => s.bars = s.bars & !(1 << s.scene) | (on as u64) << s.scene,
                     widgets::BATTERY => s.battery = on,
                     _ => s.more = s.more & !(1 << n) | (on as u32) << n,
                 }

@@ -263,6 +263,10 @@ fn ask(host: PCWSTR, path: PCWSTR) -> Result<String> {
     })
 }
 
+pub fn site() {
+    open(GET);
+}
+
 fn open(address: PCWSTR) {
     unsafe { ShellExecuteW(None, w!("open"), address, None, None, SW_SHOWNORMAL) };
 }

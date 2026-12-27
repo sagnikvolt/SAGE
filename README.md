@@ -2,15 +2,15 @@
 
 **Sagnik Advanced Graphics Engine**: animated wallpapers for Windows 10 and 11 that stay light on memory.
 
-![Five of the wallpapers with their clocks, calendars, tasks and timers](docs/demo.webp)
+![Six of the wallpapers with their clocks, calendars, tasks and timers](docs/demo.webp)
 
 Small GPU shaders draw every scene live behind the desktop icons, and an app lets you pick them. There is no browser engine
 and no video decoder, which is where other tools spend their memory. The program is written in Rust, the scenes in HLSL.
 
-- **About 60 MB of memory** while a wallpaper runs, widgets included, and the download is under 1 MB. Measured as the working
-  set of version 0.1.3 at 1920 x 1080 on Windows 11; yours can differ a little with the screen and the graphics driver.
+- **60 to 75 MB of memory** while a wallpaper runs, widgets included. The download is 5 MB. Measured as the working
+  set of version 0.2.0 at 1920 x 1080 on Windows 11; yours can differ a little with the screen and the graphics driver.
 - **Stops drawing** while windows cover the desktop, the PC is locked or the display is off.
-- **Nineteen wallpapers, fourteen widgets each**, drawn to match: clock, calendar, notes, tasks, focus timer and more.
+- **Forty-five wallpapers, fourteen widgets each**, drawn to match: clock, calendar, notes, tasks, focus timer and more.
 - **Free and open**, with no account, adverts or tracking. See [PRIVACY.md](PRIVACY.md).
 
 ![The gallery](docs/gallery.png)
@@ -26,14 +26,17 @@ To update, install the newer version over the old one; your settings stay. To re
 
 Click a scene and it is on your desktop. Close the gallery and only the light wallpaper process stays.
 
+- Wallpapers: the best looking come first, in an order that ten AI judges voted for. Pick a collection such as Nature or
+  Space, and click the heart on the ones you love. Each card says how much power its wallpaper uses.
+- Day & night puts on a wallpaper that fits the hour: bright by day, warm in the evening, dark and calm at night.
 - Widgets tab: fourteen widgets for every wallpaper, drawn to belong in that scene: clock, PC usage, battery, date,
   calendar, notes, tasks, timer, countdown, world clock, moon, year, water and a daily line. Pick one to show it, and give
-  it another of eight looks and nine colours.
+  it another of eight looks and nine colours. There are 21 more clocks for any wallpaper.
 - Write notes and tasks in the app; tick tasks, start the timer and count glasses of water right on the desktop. The timer
   has focus rounds with breaks, a plain countdown and a stopwatch.
 - PC usage is what SAGE itself is using, on a scale that magnifies small numbers.
-- "Move widgets" opens the wallpaper full screen, where you drag each widget anywhere. Each wallpaper remembers its own
-  places; "Put back" returns them.
+- Drag a widget on the preview to move it, or pull its corner to resize it. Widgets keep clear of each other and of your
+  desktop icons. Each wallpaper remembers its own places; "Undo" takes a step back and "Reset layout" returns them all.
 - Updates tab: says whether there is a newer SAGE, with a table of what it changes. It looks once a day and tells you once;
   you decide when to download it. The daily look can be switched off. The Microsoft Store version is updated by the Store.
 - Tray icon: click to open the gallery, right-click for a quick menu.
@@ -73,6 +76,8 @@ write what is new in `news.txt`, the table on the Updates tab.
 - `src/gallery.rs`: the gallery window
 - `src/gfx.rs`: Direct3D, shared by both
 - `src/widgets.rs`, `src/widgets/`: the widgets, one file for each wallpaper; `show.rs` moves them on the graphics card
+- `src/petal.hlsl`, `src/petal/`: the 26 newer scenes; eight of them move AI-made paintings
+- `src/day.rs`: which wallpaper fits the hour
 - `src/clock.rs`: the other clock styles, and the canvas that widgets are painted on
 - `src/desk.rs`: notes, tasks, the timer and the rest that widgets show; `src/widgets/more.rs` draws them, `skin.rs` has the looks
 - `src/usage.rs`: what the usage widget measures

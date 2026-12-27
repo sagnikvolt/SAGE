@@ -1,10 +1,11 @@
-0.1.1 | 0.1.3
-🧩 | Widgets | ⚠️ Only a clock | ✅ 14 for every wallpaper
-🎨 | Looks and colours | ⚠️ Only for the clock | ✅ 8 looks and 9 colours
-📝 | Notes | ❌ Not there | ✅ Always on your desktop
-📋 | Tasks | ❌ Not there | ✅ Tick them on the desktop
-⏱️ | Timer | ❌ Not there | ✅ Focus, timer, stopwatch
-📅 | Calendar and big days | ❌ Not there | ✅ The month, and days to go
-🌙 | Moon, water, world time | ❌ Not there | ✅ Small things for every day
-🔔 | New versions | 🕰️ You had to look | ✅ SAGE tells you by itself
-🪶 | Light on your PC | ✅ Yes | ✅ Still yes
+0.1.3 | 0.2.0
+🖼️ | Wallpapers | ⚠️ 19 | ✅ 45, with the best looking first
+🧩 | Matching widgets | ⚠️ For 19 wallpapers | ✅ For all 45
+⏰ | More clocks | ⚠️ 15 to choose from | ✅ 21 to choose from
+🖐️ | Place your widgets | ⚠️ On a separate page | ✅ Drag them on the preview
+📐 | Widget size | ⚠️ Only the clock | ✅ Make each one bigger or smaller
+❤️ | Favourites | ❌ Not there | ✅ Click the heart
+🗂️ | Collections | ❌ Not there | ✅ Nature, calm, space and more
+🌗 | Day & night | ❌ Not there | ✅ Bright by day, calm at night
+🔋 | Power use | ❌ Not shown | ✅ Shown for every wallpaper
+📦 | Download | ✅ 1 MB | ⚠️ 5 MB, for the new paintings

@@ -34,7 +34,7 @@ pub fn date(s: &mut Stage, i: &Info, k: &Skin) {
     let (name, month) = (desk::named(&t, w!("dddd")), desk::named(&t, w!("MMMM")));
     words(s, k, "date", (i.day, &name, &month), (w, h), |c| {
         c.text(&name, &fit(&name, k.title.at(24.0), w - 36.0), w / 2.0, 46.0, solid(k.accent));
-        c.text(&i.day[2].to_string(), &k.number.at(104.0), w / 2.0, 146.0, solid(k.ink));
+        c.text(&i.day[2].to_string(), &k.number.at(100.0), w / 2.0, 140.0, solid(k.ink));
         c.text(&month, &fit(&month, k.body.at(23.0), w - 36.0), w / 2.0, 188.0, solid(k.soft));
     });
     (k.life)(s, w, h);
@@ -318,14 +318,15 @@ pub fn water(s: &mut Stage, i: &Info, k: &Skin) {
         c.text_at("Click after each glass", &k.body.at(17.0), 24.0, h - 22.0, solid(k.soft), 0.0);
     });
     for n in 0..desk::GLASSES {
-        let full = n < drunk;
-        s.layer(&format!("glass{n}"), full, [20.0 + n as f32 * 35.6, 62.0, 36.0, 60.0], &[], |c| {
-            // A glass: a little narrower at its foot
-            let shape = |x: f32, y: f32, by: f32| ((x - 18.0).abs() - 13.0 + by + (y - 6.0) * 0.09).max(6.0 + by - y).max(y - 52.0 + by);
+        let area = [20.0 + n as f32 * 35.6, 62.0, 36.0, 60.0];
+        // A glass: a little narrower at its foot
+        let shape = |x: f32, y: f32, by: f32| ((x - 18.0).abs() - 13.0 + by + (y - 6.0) * 0.09).max(6.0 + by - y).max(y - 52.0 + by);
+        // All the water it can hold; the graphics card shows as much of it as there is
+        s.layer(&format!("water{n}"), k.accent, area, &[super::Motion::Pour { glass: n, empty: 52.0, full: 17.0 }], |c| {
+            c.shape(Paint { top: mix(k.accent, 0xFFFFFF, 0.25), bottom: k.accent, alpha: 1.0 }, |x, y| shape(x, y, 3.0));
+        });
+        s.layer(&format!("glass{n}"), (), area, &[], |c| {
             c.shape(faded(k.ink, 0.16), |x, y| shape(x, y, 0.0));
-            if full {
-                c.shape(Paint { top: mix(k.accent, 0xFFFFFF, 0.25), bottom: k.accent, alpha: 1.0 }, |x, y| shape(x, y, 3.0).max(17.0 + (x * 0.35).sin() - y));
-            }
             c.shape(faded(k.ink, 0.62), |x, y| { let d = shape(x, y, 0.0); d.max(-1.7 - d) });
         });
     }

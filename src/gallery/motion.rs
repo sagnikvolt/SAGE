@@ -1,4 +1,4 @@
-//! How everything in the window moves: springs without a bounce, the same at every frame rate.
+//! How everything in the window moves: springs, the same at every frame rate. Only what is small and was just used may bounce.
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Default)]
@@ -19,6 +19,21 @@ impl Spring {
         let fade = (-pull * dt).exp();
         self.speed = (self.speed - pull * push) * fade;
         self.at = goal + (gap + push) * fade;
+        if (self.at - goal).abs() < rest && self.speed.abs() < rest * 12.0 {
+            *self = Spring::new(goal);
+            return false;
+        }
+        true
+    }
+
+    /// The same, but it swings past the goal: the less `calm` (below 1), the further.
+    pub fn swing(&mut self, goal: f32, pull: f32, calm: f32, dt: f32, rest: f32) -> bool {
+        let steps = (dt * 480.0).ceil().max(1.0);
+        let dt = dt / steps;
+        for _ in 0..steps as usize {
+            self.speed += (pull * pull * (goal - self.at) - 2.0 * calm * pull * self.speed) * dt;
+            self.at += self.speed * dt;
+        }
         if (self.at - goal).abs() < rest && self.speed.abs() < rest * 12.0 {
             *self = Spring::new(goal);
             return false;
@@ -56,6 +71,16 @@ impl Motion {
         let at = self.go(&mut spring, goal, pull, 0.002);
         self.springs.insert(key, spring);
         at
+    }
+
+    /// With a little bounce. Returns where it is, and how fast it moves for its pull.
+    pub fn bounce(&mut self, key: u64, goal: f32, pull: f32, calm: f32) -> (f32, f32) {
+        let spring = self.springs.entry(key).or_insert(Spring::new(goal));
+        if self.still {
+            *spring = Spring::new(goal);
+        }
+        self.moving |= spring.swing(goal, pull, calm, self.dt, 0.002);
+        (spring.at, spring.speed / pull)
     }
 }
 

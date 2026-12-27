@@ -432,6 +432,7 @@ impl App {
             return;
         }
         *w = Writing { index: w.index, ..Writing::new(Field::Task) };
+        self.undo = None; // the new one may have taken its room
         desk::change(|d| {
             if d.tasks.len() >= desk::MOST_TASKS {
                 if let Some(old) = d.tasks.iter().position(|t| t.done) {

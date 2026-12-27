@@ -166,9 +166,37 @@ fn film() -> Result<()> {
                 app.input.click = app.input.press.take().map(|down| (down, p));
                 run(&mut app, 1)?;
             }
+            // Holds the button from X Y to X Y for N frames, and lets go; `hold` keeps it
+            "pull" | "hold" => {
+                let (from, to) = ((n(0), n(1)), (n(2), n(3)));
+                (app.input.mouse, app.input.press, app.input.focus) = (Some(from), Some(from), None);
+                run(&mut app, 2)?;
+                for i in 1..=n(4) as usize {
+                    let t = i as f32 / n(4);
+                    let t = t * t * (3.0 - 2.0 * t);
+                    app.input.mouse = Some((mix(from.0, to.0, t), mix(from.1, to.1, t)));
+                    app.touched();
+                    run(&mut app, 1)?;
+                }
+                if what == "pull" {
+                    app.input.click = app.input.press.take().map(|down| (down, to));
+                    run(&mut app, 1)?;
+                }
+            }
+            "let" => {
+                app.input.click = app.input.press.take().zip(app.input.mouse);
+                run(&mut app, 1)?;
+            }
+            "icons" => app.bench.example_icons(),
+            "undo" => app.step_back(false),
+            "redo" => app.step_back(true),
+            "where" => {
+                let scene = app.scene;
+                println!("{:?}", app.stage.areas().iter().map(|a| (widgets::KINDS[a.0].0, a.1.map(|v| (v / 1.25) as i32), app.settings.sizes[a.0][scene])).collect::<Vec<_>>());
+            }
             // As if the wallpapers took this many frames to prepare
             "load" => {
-                let ready = std::mem::take(&mut app.ready);
+                let ready = std::mem::replace(&mut app.ready, std::sync::Arc::new(std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false))));
                 run(&mut app, n(0) as usize)?;
                 app.ready = ready;
             }
@@ -260,11 +288,8 @@ fn film() -> Result<()> {
 }
 
 impl App {
-    /// As if this tab was clicked, whatever the size of the window.
     fn press_tab(&mut self, tab: usize) {
-        let bar = self.solid[0];
-        let p = (bar.left + 3.0 + (tab as f32 + 0.5) * 112.0, (bar.top + bar.bottom) / 2.0);
-        self.input.click = Some((p, p));
+        self.show_tab([Tab::Scenes, Tab::Widgets, Tab::Updates][tab]);
     }
 }
 
@@ -283,6 +308,9 @@ fn pace() -> Result<()> {
     let start = Instant::now();
     let (mut last, mut gaps, mut work) = (Instant::now(), Vec::new(), Vec::new());
     let mut step = 0;
+    // Without this part of the page, to find out what it costs
+    let without = std::env::var("SAGE_WITHOUT").unwrap_or_default();
+    app.bench.without = without.bytes().next().unwrap_or(0);
     while start.elapsed().as_secs_f32() < 8.5 {
         unsafe {
             WaitForSingleObject(app.vsync, 100);

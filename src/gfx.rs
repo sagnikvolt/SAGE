@@ -41,13 +41,13 @@ impl Drop for Surface {
 pub type Ready = Arc<[AtomicBool; SCENES.len()]>;
 
 /// Draws every scene once on other threads. The graphics driver compiles a scene when it is first drawn, which takes
-/// up to two seconds the first time on a computer, and keeps the result for every later device. Begins with `first`.
-pub fn prepare_scenes(first: usize) -> Ready {
+/// up to two seconds the first time on a computer, and keeps the result for every later device. Goes by `order`.
+pub fn prepare_scenes(order: Vec<usize>) -> Ready {
     let ready: Ready = Arc::new([const { AtomicBool::new(false) }; SCENES.len()]);
-    let next = Arc::new(AtomicUsize::new(0));
+    let (next, order) = (Arc::new(AtomicUsize::new(0)), Arc::new(order));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
     for _ in 0..threads {
-        let (ready, next) = (ready.clone(), next.clone());
+        let (ready, next, order) = (ready.clone(), next.clone(), order.clone());
         std::thread::spawn(move || {
             let device = || -> Result<_> {
                 let mut gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
@@ -85,11 +85,7 @@ pub fn prepare_scenes(first: usize) -> Ready {
             };
             let device = device().ok();
             loop {
-                let turn = next.fetch_add(1, Relaxed);
-                if turn >= SCENES.len() {
-                    break;
-                }
-                let scene = (first + turn) % SCENES.len();
+                let Some(&scene) = order.get(next.fetch_add(1, Relaxed)) else { break };
                 let done = &ready[scene];
                 if let Some((gpu, target, strips, shown)) = &device {
                     // The driver compiles a scene again after showing it about ten times, so it is shown here, where
@@ -158,7 +154,8 @@ pub struct Sprite {
     pub phase: f32,
     /// Over how many pixels a cut edge fades.
     pub soft: f32,
-    pub unused: [f32; 2],
+    /// Water in a glass: where its surface is, and how far it leans.
+    pub pour: [f32; 2],
 }
 
 /// A device on the low-power GPU, able to draw any scene. Used by the wallpaper and the gallery.
@@ -278,6 +275,13 @@ static DECODED: [Mutex<Option<Art>>; crate::ART.len()] = [const { Mutex::new(Non
 fn decode(index: usize) -> Result<Art> {
     // Embedded RGB8 files are decoded once on first use. Only the GPU copy persists.
     let invalid = |_| windows::core::Error::from(E_INVALIDARG);
+    if crate::ART[index].starts_with(&[0xFF, 0xD8]) {
+        let mut reader = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(crate::ART[index]));
+        let rgb = reader.decode().map_err(|_| E_INVALIDARG)?;
+        let (width, height) = reader.dimensions().ok_or(E_INVALIDARG)?;
+        if rgb.len() != width * height * 3 { return Err(E_INVALIDARG.into()); }
+        return Ok((width as u32, height as u32, rgb.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect()));
+    }
     let mut reader = png::Decoder::new(std::io::Cursor::new(crate::ART[index]))
         .read_info().map_err(invalid)?;
     let mut rgb = vec![0; reader.output_buffer_size().ok_or(E_INVALIDARG)?];
@@ -286,7 +290,7 @@ fn decode(index: usize) -> Result<Art> {
         return Err(E_INVALIDARG.into());
     }
     let mut rgba: Vec<_> = rgb.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect();
-    if index == 0 {
+    if cfg!(extras) && index == 0 {
         // Mark the blue sky and the three original clouds for separate scrolling.
         for (i, px) in rgba.iter_mut().enumerate() {
             let (x, y) = (i % info.width as usize, i / info.width as usize);
@@ -295,10 +299,10 @@ fn decode(index: usize) -> Result<Art> {
             if sky || cloud { px[3] = 0; }
         }
     }
-    if index == 1 {
+    if cfg!(extras) && index == 1 {
         mark_sunset_parts(&mut rgba, info.width as usize);
     }
-    if index == 2 {
+    if cfg!(extras) && index == 2 {
         mark_travellers(&mut rgba, info.width as usize);
     }
     Ok((info.width, info.height, rgba))
@@ -359,7 +363,7 @@ impl Gpu {
             let signature = Self::text_view(&device, crate::name::signature(&text));
             let apart = Self::text_view(&device, crate::name::letters_apart(&text));
             let s_shape = text.starts_with(['S', 's']);
-            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: Default::default(), artwork: Default::default(), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
+            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: std::array::from_fn(|_| OnceCell::new()), artwork: Default::default(), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
         }
     }
 
@@ -522,6 +526,19 @@ impl Gpu {
         }
     }
 
+    /// From here on only the columns of pixels from one to the other are drawn, or everything again.
+    pub fn only_between(&self, with: &WindowLook, sides: Option<(f32, f32)>) {
+        unsafe {
+            match sides {
+                Some((left, right)) => {
+                    self.context.RSSetScissorRects(Some(&[RECT { left: left as i32, top: 0, right: right as i32, bottom: 1 << 14 }]));
+                    self.context.RSSetState(&with.strips);
+                }
+                None => self.context.RSSetState(None),
+            }
+        }
+    }
+
     /// Hands a layer of a widget to the graphics card.
     pub fn layer(&self, image: &clock::Image) -> Result<ID3D11ShaderResourceView> {
         let size = (image.w as u32, image.h as u32);
@@ -595,7 +612,7 @@ impl Gpu {
         let (w, h) = (size.0 as f32, size.1 as f32);
         self.draw_layer(view, [0.0, 0.0, w, h], &Sprite {
             turn: [1.0, 0.0, 0.0, 1.0], middle: [w / 2.0, h / 2.0], size: [w, h], part: [0.0, 0.0, 1.0, 1.0],
-            alpha, shine: -9.0, wave: 0.0, wave_length: 1.0, phase: 0.0, soft: 1.0, unused: [0.0; 2],
+            alpha, shine: -9.0, wave: 0.0, wave_length: 1.0, phase: 0.0, soft: 1.0, pour: [-1e6, 0.0],
         });
     }
 }
@@ -832,11 +849,9 @@ impl Surface {
 #[test]
 fn artwork_matches_source_and_animates() -> Result<()> {
     let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
-    for (i, bytes) in crate::ART.iter().enumerate() {
-        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
-        let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut rgb).unwrap();
-        let (w, h) = (info.width, info.height);
+    for i in 0..crate::ART.len() {
+        let (w, h, pixels) = decode(i)?;
+        let mut rgb: Vec<u8> = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         let mut desc = D3D11_TEXTURE2D_DESC {
             Width: w, Height: h, MipLevels: 1, ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -855,7 +870,8 @@ fn artwork_matches_source_and_animates() -> Result<()> {
             gpu.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
             let staging = staging.unwrap();
             let mut start_frame = Vec::new();
-            let times: &[f32] = if i == 3 {
+            let painted = i >= crate::PRIVATE_ART;
+            let times: &[f32] = if painted { &[0., 3.] } else if i == 3 {
                 &[0., 4., 6., 7., 9., 11., 13., 14., 16., 24., 30., 38., 40.]
             } else if i == 0 {
                 &[0., 0.75, 4., 6.3, 7., 12., 16., 20., 24., 32., 39.5, 40.]
@@ -876,9 +892,9 @@ fn artwork_matches_source_and_animates() -> Result<()> {
                         let old = &mut rgb[offset..offset + 3];
                         // Crowfall starts with the Mangekyo active over the supplied eyes.
                         let eye_area = x.abs_diff(1108) <= 72 && y.abs_diff(189) <= 58;
-                        if time == 0.0 && (i == 1 || (i == 3 && !eye_area)) {
+                        if !painted && time == 0.0 && (i == 1 || (i == 3 && !eye_area)) {
                             assert_eq!(&pixel[..3], old, "scene {i}, ({x}, {y})");
-                        } else if old.iter().zip(pixel).any(|(a,b)| a.abs_diff(*b) > 24) {
+                        } else if old.iter().zip(pixel).any(|(a,b)| a.abs_diff(*b) > if painted { 1 } else { 24 }) {
                             changed += 1;
                         }
                         old.copy_from_slice(&pixel[..3]);
@@ -889,7 +905,7 @@ fn artwork_matches_source_and_animates() -> Result<()> {
                 if time == 75.0 || time == 40.0 { assert!(rgb == start_frame, "visible loop seam"); }
                 if time > 0.0 {
                     println!("{} at {time}s changed {changed} pixels", SCENES[crate::ART_SCENES[i]].0);
-                    assert!(changed > 3000);
+                    assert!(changed > if painted { 400 } else { 3000 }, "art {i} did not animate");
                 }
             }
         }
@@ -1006,7 +1022,7 @@ fn first_draw_times() -> Result<()> {
         gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
         gpu.device.CreateRenderTargetView(&texture.unwrap(), None, Some(&mut target))?;
     }
-    let ready = prepare_scenes(0);
+    let ready = prepare_scenes((0..SCENES.len()).collect());
     let mut drawn = [false; SCENES.len()];
     while drawn.contains(&false) {
         for i in 0..SCENES.len() {
@@ -1110,6 +1126,14 @@ fn render_widgets() -> Result<()> {
         let ms = begin.elapsed().as_secs_f32() * 1000.0;
         if let (Some(frames), Some(video)) = (reel, &mut video) {
             for n in 0..frames {
+                // SAGE_DRINK: a glass of water halfway
+                if n == frames / 2 && var("SAGE_DRINK").is_some() {
+                    let mut desk = crate::desk::Desk::clone(&want.info.desk);
+                    desk.glasses += 1;
+                    want.info.desk = desk.into();
+                    show.update(&gpu, &settings, want.clone())?;
+                    show.finish(&gpu, &settings)?;
+                }
                 show.step(1.0 / 60.0);
                 gpu.draw_scene(&target, size, scene, 40.0 + n as f32 / 60.0)?;
                 show.draw(&gpu, scene, &want.info.now, Lens::default());
@@ -1323,6 +1347,63 @@ fn usage_of_scenes() -> Result<()> {
         }
         println!("{} {:?}", SCENES[scene].0, meter.reading.unwrap());
         assert!(meter.reading.unwrap().gpu.is_some());
+    }
+    Ok(())
+}
+
+/// How long the graphics card works on one picture of each scene, at the usual sharpness on a Full HD screen.
+/// `day::effort` sorts them by it.
+#[test]
+#[ignore = "Manual measurement of every scene"]
+fn effort_of_scenes() -> Result<()> {
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let size = (1440, 810);
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size.0, Height: size.1, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default()
+    };
+    unsafe {
+        let (mut texture, mut target) = (None, None);
+        gpu.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        gpu.device.CreateRenderTargetView(&texture.unwrap(), None, Some(&mut target))?;
+        let target = target.unwrap();
+        let query = |kind| -> Result<ID3D11Query> {
+            let mut q = None;
+            gpu.device.CreateQuery(&D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 }, Some(&mut q))?;
+            Ok(q.unwrap())
+        };
+        let (whole, first, last) = (query(D3D11_QUERY_TIMESTAMP_DISJOINT)?, query(D3D11_QUERY_TIMESTAMP)?, query(D3D11_QUERY_TIMESTAMP)?);
+        let read = |q: &ID3D11Query, to: *mut core::ffi::c_void, bytes: u32| {
+            for _ in 0..2000 {
+                if gpu.context.GetData(q, Some(to), bytes, 0).is_ok() && *(to as *const u64) != u64::MAX {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_micros(500));
+            }
+        };
+        for scene in 0..SCENES.len() {
+            let mut times = Vec::new();
+            for i in 0..36 {
+                gpu.context.Begin(&whole);
+                gpu.context.End(&first);
+                for part in 0..4 {
+                    gpu.draw_scene(&target, size, scene, 7.0 + i as f32 * 9.3 + part as f32)?;
+                }
+                gpu.context.End(&last);
+                gpu.context.End(&whole);
+                let (mut from, mut to) = (u64::MAX, u64::MAX);
+                let mut rate = D3D11_QUERY_DATA_TIMESTAMP_DISJOINT { Frequency: u64::MAX, Disjoint: TRUE };
+                read(&first, (&mut from as *mut u64).cast(), 8);
+                read(&last, (&mut to as *mut u64).cast(), 8);
+                read(&whole, (&mut rate as *mut D3D11_QUERY_DATA_TIMESTAMP_DISJOINT).cast(), size_of::<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>() as u32);
+                if !rate.Disjoint.as_bool() && i > 3 {
+                    times.push((to - from) as f64 * 1000.0 / rate.Frequency as f64 / 4.0);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            println!("{:<18} {:.2} ms", SCENES[scene].0, times.get(times.len() / 2).copied().unwrap_or(-1.0));
+        }
     }
     Ok(())
 }

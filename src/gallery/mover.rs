@@ -170,6 +170,18 @@ impl App {
         m.move_to((snap(at.0 + grab.0), snap(at.1 + grab.1)), &mut self.settings);
         if down == Some(false) {
             m.grab = None;
+            // Not on top of another one
+            let all = m.widgets();
+            if let Some((_, r, middle)) = all.iter().find(|w| w.0 == m.held) {
+                // In units of the window, so that near means the same in both directions
+                let whole = |a: &[f32; 4]| [a[0] * w, a[1] * h, a[2] * w, a[3] * h];
+                let others: Vec<_> = all.iter().filter(|o| o.0 != m.held).map(|o| whole(&o.1)).collect();
+                let to = super::hand::clear(&whole(r), &others, &whole(&m.free), 14.0 * h / 1080.0);
+                let by = (to[0] / w - r[0], to[1] / h - r[1]);
+                if by.0.abs() > 1e-4 || by.1.abs() > 1e-4 {
+                    m.move_to((middle.0 + by.0, middle.1 + by.1), &mut self.settings);
+                }
+            }
             unsafe {
                 let _ = ReleaseCapture();
             }

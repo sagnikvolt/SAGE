@@ -13,22 +13,6 @@ impl App {
         self.news.known.newer().filter(|_| update::own_way())
     }
 
-    pub(super) fn update_dock(&mut self, top: f32, places: [Point; 5], items: [f32; 5]) {
-        let (mut x, mut y) = places[0];
-        if update::own_way() {
-            if self.toggle(x, top + y, items[0], "Check for me every day", self.settings.updates) {
-                self.switch(shell::ID_AUTO_UPDATE, !self.settings.updates);
-            }
-            (x, y) = places[1];
-        }
-        let about = if update::own_way() {
-            "It only asks GitHub for the newest version. You choose when to update."
-        } else {
-            "You got SAGE from the Microsoft Store, so the Store takes care of it."
-        };
-        self.text(about, &self.fonts.body, rect(x, top + y, 520.0, 34.0), MUTED);
-    }
-
     fn high_of(&self, words: &str, format: &IDWriteTextFormat, wide: f32) -> f32 {
         let words: Vec<u16> = words.encode_utf16().collect();
         let mut size = DWRITE_TEXT_METRICS::default();
@@ -64,13 +48,13 @@ impl App {
         let narrow = width < 860.0;
         let inner = width - 2.0 * PAD;
         let wide = if narrow { inner } else { (inner * 0.62).min(780.0) };
-        let open = self.motion.ease(key("table", 0), (narrow && self.news.open) as u8 as f32, 10.0);
+        let open = self.motion.ease(key("table", 0), self.news.open as u8 as f32, 10.0);
         let y = bottom - 14.0;
         if let Some(table) = &table {
             let floor = if narrow { y - 62.0 } else { y + 4.0 };
             let high = (HEAD + table.rows.len() as f32 * ROW + 6.0).min(floor - TOP - 8.0);
             let top = (TOP + 8.0 + floor - high) / 2.0;
-            self.table(table, rect(width - PAD - wide, top, wide, high), there * if narrow { open } else { 1.0 });
+            self.table(table, rect(width - PAD - wide, top + (1.0 - open) * 16.0, wide, high), there * open);
         }
 
         let own = update::name(update::own());
@@ -95,7 +79,7 @@ impl App {
         self.news.said.1 += self.motion.dt;
         let first = if self.motion.still { 1.0 } else { settle(self.news.said.1 / 0.45) };
         self.motion.moving |= first < 1.0;
-        let words = there * (1.0 - open);
+        let words = there * if narrow { 1.0 - open } else { 1.0 };
         let room = if narrow { inner } else { inner - wide - 28.0 };
         let about_top = y - 72.0 - self.high_of(&about, &self.fonts.area, room);
         let title_top = about_top - 8.0 - self.high_of(&title, &self.fonts.title, room);
@@ -145,8 +129,8 @@ impl App {
                 if self.button(next(112.0), "What's new", "", false) && !cfg!(test) {
                     update::news();
                 }
-            } else if narrow && self.button(next(112.0), "What's new", "", false) {
-                (self.news.open, self.news.seen) = (true, 0.0);
+            } else if self.button(next(112.0), if self.news.open { "Hide" } else { "What's new" }, "", false) {
+                self.news.open = !self.news.open;
             }
         }
         self.veil = 1.0;
@@ -166,16 +150,18 @@ impl App {
         let wide = r.right - r.left;
         let (old_x, new_x) = (r.left + wide * 0.36, r.left + wide * 0.62);
         self.veil = there;
-        self.fill(r, 16.0, PANEL, 0.95);
-        self.outline(grow(r, -0.5), 16.0, 1.0, 0xFFFFFF, 0.10);
+        // In the colours of the wallpaper
+        let (back, soft) = (blend(PANEL, self.accent, 0.15), blend(MUTED, self.accent, 0.30));
+        self.fill(r, 16.0, back, 0.96);
+        self.outline(grow(r, -0.5), 16.0, 1.0, self.accent, 0.30);
         // The side of the new version is lit
         let grown = late(0.05, 0.6);
         self.motion.moving |= seen < 1.6;
         let side = rect(new_x - 12.0, r.top + 6.0, r.right - new_x + 6.0, (r.bottom - r.top - 12.0) * grown);
-        self.fill(side, 11.0, self.accent, 0.10);
-        self.outline(grow(side, -0.5), 11.0, 1.0, self.accent, 0.20);
+        self.fill(side, 11.0, self.accent, 0.15);
+        self.outline(grow(side, -0.5), 11.0, 1.0, self.accent, 0.34);
         self.text("What is new", &self.fonts.strong, rect(r.left + 18.0, r.top + 2.0, 140.0, HEAD), TEXT);
-        self.text(&format!("Before, {}", table.old), &self.fonts.label, rect(old_x, r.top + 2.0, new_x - old_x - 14.0, HEAD), MUTED);
+        self.text(&format!("Before, {}", table.old), &self.fonts.label, rect(old_x, r.top + 2.0, new_x - old_x - 14.0, HEAD), soft);
         self.text(&format!("Now, {}", table.new), &self.fonts.label, rect(new_x, r.top + 2.0, r.right - new_x - 10.0, HEAD), self.accent);
 
         let list = D2D_RECT_F { left: r.left + 6.0, top: r.top + HEAD, right: r.right - 6.0, bottom: r.bottom - 4.0 };
@@ -189,16 +175,34 @@ impl App {
             let over = self.input.mouse.is_some_and(|p| contains(&line, p) && contains(&list, p));
             let hover = self.motion.ease(key("news line", i), over as u8 as f32, 16.0);
             self.veil = there * came;
-            self.fill(rect(line.left + 10.0, y, line.right - line.left - 20.0, 1.0), 0.0, 0xFFFFFF, 0.07);
-            self.fill(grow(line, -2.0), 8.0, 0xFFFFFF, 0.06 * hover);
+            self.fill(rect(line.left + 10.0, y, line.right - line.left - 20.0, 1.0), 0.0, self.accent, 0.16);
+            self.fill(grow(line, -2.0), 8.0, self.accent, 0.10 * hover);
             let lift = hover * 2.0;
             self.sign_of(mark, (r.left + 28.0 + lift, y + ROW / 2.0), came);
             self.text(name, &self.fonts.cell_strong, rect(r.left + 46.0 + lift, y, old_x - r.left - 52.0, ROW), TEXT);
-            for (words, x, right, wait, tone) in [(old, old_x, new_x - 14.0, 0.0, MUTED), (new, new_x, r.right - 8.0, 0.16, TEXT)] {
+            for (words, x, right, wait, tone) in [(old, old_x, new_x - 14.0, 0.0, soft), (new, new_x, r.right - 8.0, 0.16, TEXT)] {
                 let (sign, words) = words.split_once(' ').unwrap_or(("", words));
                 // The tick comes a little after its line
                 let pop = late(0.16 + i as f32 * 0.055 + wait, 0.42);
-                self.sign_of(sign, (x + 8.0, y + ROW / 2.0), pop);
+                let at = (x + 8.0, y + ROW / 2.0);
+                let half = 9.5 * pop;
+                let mark = rect(at.0 - half, at.1 - half, half * 2.0, half * 2.0);
+                self.veil = there * pop;
+                match sign.trim_end_matches('\u{FE0F}') {
+                    "✅" => {
+                        self.fill(mark, half, self.accent, 1.0);
+                        self.text(icon::CHECK, &self.fonts.small_icon, mark, self.on_accent());
+                    }
+                    "❌" => {
+                        self.outline(grow(mark, -1.0), half - 1.0, 1.2, soft, 0.55);
+                        self.text(icon::CROSS, &self.fonts.small_icon, grow(mark, 1.0), soft);
+                    }
+                    "⚠" => {
+                        self.fill(mark, half, self.accent, 0.24);
+                        self.text("!", &self.fonts.centered, mark, self.accent);
+                    }
+                    _ => self.sign_of(sign, at, pop),
+                }
                 self.veil = there * pop;
                 self.text(words, &self.fonts.cell, rect(x + 24.0, y, right - x - 24.0, ROW), tone);
             }

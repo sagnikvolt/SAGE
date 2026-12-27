@@ -14,6 +14,8 @@ SAGE (Sagnik Advanced Graphics Engine) collects no data.
   only. They are never sent anywhere.
 - To let you click a widget on the desktop, it notices clicks on the desktop itself, not in other windows. It does not read
   what you type anywhere outside its own window.
+- To keep widgets off your desktop icons, it asks Windows where the icons are. It does not look at what they are, and it never
+  moves them.
 - To know when to stop drawing, it checks whether windows cover the desktop, the PC is locked, the display is off or the
   PC runs on battery. The widgets show the time, the battery's charge and how much of the PC SAGE itself uses. None of
   this is saved or sent anywhere.
