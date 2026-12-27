@@ -247,6 +247,9 @@ function __wbg_get_imports() {
         __wbg_set_oncanplay_08f5959438af3855: function(arg0, arg1) {
             arg0.oncanplay = arg1;
         },
+        __wbg_set_onload_f2c7695e4561e31e: function(arg0, arg1) {
+            arg0.onload = arg1;
+        },
         __wbg_set_src_050a7f256da61ba6: function(arg0, arg1, arg2) {
             arg0.src = getStringFromWasm0(arg1, arg2);
         },
