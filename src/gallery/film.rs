@@ -207,6 +207,32 @@ fn film() -> Result<()> {
                 app.close_mover(false);
                 println!("spots after cancel: {:?}", app.settings.spots.map(|k| k[app.scene]));
             }
+            "tab" => app.press_tab(n(0) as usize),
+            // What a search found: "new", "same", "failed" or "never"
+            "news" => {
+                let own = update::own();
+                let latest = if rest[0] == "new" { [own[0], own[1], own[2] + 1] } else { own };
+                let tried = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 7300;
+                app.news.known = update::Known {
+                    tried: if rest[0] == "never" { 0 } else { tried }, worked: rest[0] != "failed", latest: Some(latest), told: None,
+                };
+            }
+            // Something in the notes, tasks and so on
+            "desk" => crate::desk::change(|d| *d = crate::desk::Desk::example(crate::desk::today())),
+            // Turns widgets on, or picks one
+            "on" => rest.iter().for_each(|k| app.change((shell::ID_KIND + k.parse::<u32>().unwrap()) | shell::SET_ON)),
+            "pick" => app.pick(n(0) as usize),
+            "look" => app.choose_look(n(0) as usize),
+            // One letter every N frames
+            "type" => for c in rest[1..].join(" ").encode_utf16() {
+                app.write_char(c);
+                run(&mut app, n(0) as usize)?;
+            },
+            // The table of a newer version, as if it had been fetched
+            "table" => {
+                let new = app.newer();
+                app.news.table = Some((new, update::table(None).map(|t| update::Table { old: t.new.clone(), new: update::name(new.unwrap()), ..t })));
+            }
             "off" => app.running = false,
             "paused" => app.settings.paused = true,
             "spot" => app.settings.spots[0][app.scene] = Some((5000, 5000)),
@@ -231,6 +257,15 @@ fn film() -> Result<()> {
     println!("{count} frames, slowest (ms, frame): {:.1?}", &times[..times.len().min(8)]);
     println!("median {:.2} ms", times[times.len() / 2].0);
     unsafe { DestroyWindow(hwnd) }
+}
+
+impl App {
+    /// As if this tab was clicked, whatever the size of the window.
+    fn press_tab(&mut self, tab: usize) {
+        let bar = self.solid[0];
+        let p = (bar.left + 3.0 + (tab as f32 + 0.5) * 112.0, (bar.top + bar.bottom) / 2.0);
+        self.input.click = Some((p, p));
+    }
 }
 
 /// Whether every frame reaches the screen in time. Shows a window for a few seconds.
@@ -263,8 +298,8 @@ fn pace() -> Result<()> {
         let plan: [(f32, &dyn Fn(&mut App)); 7] = [
             (2.0, &|a| a.scroll_by(700.0)), (3.0, &|a| a.scroll_by(900.0)), (4.0, &|a| a.scroll_by(-9999.0)),
             (5.0, &|a| a.input.click = Some(((420.0, 520.0), (420.0, 520.0)))),
-            (6.0, &|a| a.input.click = Some(((818.0, 26.0), (818.0, 26.0)))),
-            (7.0, &|a| a.input.click = Some(((706.0, 26.0), (706.0, 26.0)))),
+            (6.0, &|a| a.press_tab(1)),
+            (7.0, &|a| a.press_tab(0)),
             (7.6, &|a| a.input.click = Some(((760.0, 520.0), (760.0, 520.0)))),
         ];
         if let Some((_, act)) = plan.get(step).filter(|p| t >= p.0) {

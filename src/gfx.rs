@@ -608,6 +608,7 @@ pub struct Renderer {
     show: Show,
     timer: usage::GpuTimer,
     meter: usage::Meter,
+    covered: bool,
     /// The scene that is measured, if its use of the PC is shown.
     measured: Option<usize>,
     /// The scene that was drawn last, and pictures of the one before it while that fades away.
@@ -637,7 +638,7 @@ impl Renderer {
         let mut show = Show::new(size, widgets::free(size));
         show.still = !shell::animations();
         Ok(Renderer {
-            timer: usage::GpuTimer::new(&gpu.device), meter: usage::Meter::new(), measured: None,
+            timer: usage::GpuTimer::new(&gpu.device), meter: usage::Meter::new(), covered: false, measured: None,
             gpu, surfaces, main, show, scene: None, before: Vec::new(), faded: FADE, here,
         })
     }
@@ -660,6 +661,7 @@ impl Renderer {
             self.meter.restart(&mut self.timer);
         }
         self.show.free = widgets::free(self.show.size);
+        self.covered = !moving;
         self.poll_widgets(settings)
     }
 
@@ -667,7 +669,18 @@ impl Renderer {
     pub fn poll_widgets(&mut self, settings: &Settings) -> Result<bool> {
         let mut want = widgets::Want::new(settings, Show::unit(self.show.size), self.meter.reading);
         want.measured();
+        if self.covered {
+            want.info.ms -= want.info.ms % 60_000; // nobody sees the seconds
+        }
         self.show.update(&self.gpu, settings, want)
+    }
+
+    /// What a click at this point of the screen is meant for.
+    pub fn hit(&self, at: POINT) -> Option<widgets::Action> {
+        let s = self.surfaces.get(self.main)?;
+        let m = &s.monitor;
+        let part = |v: i32, from: i32, to: i32, size: u32| (v - from) as f32 * size as f32 / (to - from).max(1) as f32;
+        self.show.hit((part(at.x, m.left, m.right, s.size.0), part(at.y, m.top, m.bottom, s.size.1)))
     }
 
     /// Whether widgets are being painted.
@@ -1010,6 +1023,39 @@ fn first_draw_times() -> Result<()> {
     Ok(())
 }
 
+/// In front of every wallpaper, a click on each part of a widget does what it is for.
+#[test]
+fn clicks_reach_widgets() -> Result<()> {
+    use widgets::Action::*;
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let size = (1920, 1080);
+    for scene in 0..SCENES.len() {
+        let mut settings = Settings::load();
+        settings.scene = scene;
+        let mut show = Show::new(size, [0, 0, 1920, 1032]);
+        let mut want = widgets::Want::new(&settings, Show::unit(size), None);
+        want.example();
+        want.shown = std::array::from_fn(|kind| [widgets::NOTES, widgets::TASKS, widgets::TIMER, widgets::WATER].contains(&kind));
+        let mut desk = crate::desk::Desk::clone(&want.info.desk);
+        show.update(&gpu, &settings, want)?;
+        show.finish(&gpu, &settings)?;
+        let mut found = Vec::new();
+        for (x, y) in (0..1080).step_by(6).flat_map(|y| (0..1920).step_by(6).map(move |x| (x, y))) {
+            found.extend(show.hit((x as f32, y as f32)).filter(|a| !found.contains(a)));
+        }
+        for action in [Notes, Task(0), Task(1), Task(2), Task(3), Timer, Water] {
+            assert!(found.contains(&action), "{}: nothing to click for {action:?}, only {found:?}", SCENES[scene].0);
+        }
+        assert_eq!(show.hit((2.0, 2.0)), None);
+        let (done, ran, drunk) = (desk.tasks[2].done, desk.timer.running.is_some(), desk.drunk(crate::desk::today()));
+        for action in [Task(2), Timer, Water] {
+            desk.act(action);
+        }
+        assert!(desk.tasks[2].done != done && desk.timer.running.is_some() != ran && desk.drunk(crate::desk::today()) == drunk + 1);
+    }
+    Ok(())
+}
+
 /// Every wallpaper with its widgets, as pictures in target/widget-check. SAGE_SCENES picks some by name, SAGE_TIMES
 /// says after how many seconds (default 4), SAGE_SIZE which size of clock (0 to 2), SAGE_WIDE the width (default 1920).
 #[test]
@@ -1046,6 +1092,18 @@ fn render_widgets() -> Result<()> {
         let reading = usage::Reading { gpu: Some(12.4), cpu: 1.6, memory: 0.5, megabytes: 48 };
         let mut want = widgets::Want::new(&settings, Show::unit(size), Some(reading));
         want.example();
+        // SAGE_KINDS: these widgets, by number; SAGE_LOOK: their style and colour; SAGE_LONG: a full desk, or an empty one
+        if let Some(kinds) = var("SAGE_KINDS") {
+            let kinds: Vec<usize> = kinds.split(',').map(|k| k.parse().unwrap()).collect();
+            want.shown = std::array::from_fn(|kind| kinds.contains(&kind));
+        }
+        if let Some((style, tint)) = var("SAGE_LOOK").as_deref().and_then(|v| v.split_once(',')) {
+            want.styles = [style.parse().unwrap(); widgets::ALL];
+            want.tints = [tint.parse().unwrap(); widgets::ALL];
+        }
+        if let Some(long) = var("SAGE_LONG") {
+            want.info.desk = crate::desk::Desk::extreme(long == "1").into();
+        }
         let begin = std::time::Instant::now();
         show.update(&gpu, &settings, want.clone())?;
         show.finish(&gpu, &settings)?;

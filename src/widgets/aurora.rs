@@ -1,5 +1,5 @@
 //! Aurora: thin light over a line of hills, and curtains that rise as the PC works.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.50, 0.165), (0.41, 0.815), (0.655, 0.815)] };
 
@@ -86,4 +86,27 @@ fn battery(s: &mut Stage, i: &Info) {
         c.text(i.power(), &font(w!("Segoe UI Semibold"), 21.0, 600), 100.0, 125.0, solid(ICE));
         c.halo(NIGHT, 8.0, 0.85);
     });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: ICE, soft: 0xA9D9C8, accent: MINT, on_accent: 0x04261B, edge: (NIGHT, 0.6),
+    title: font(w!("Segoe UI Semibold"), 20.0, 600), body: font(w!("Segoe UI"), 20.0, 400), number: font(w!("Segoe UI Light"), 60.0, 300),
+    ground, mark: skin::round_mark, life, calm: (0.80, 0.50),
+};
+
+/// The night over the hills, with their edge catching the light.
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y, w, h, 24.0, Paint { top: 0x06281F, bottom: NIGHT, alpha: 0.74 });
+    c.frame(x, y, w, h, 24.0, 1.3, Paint { top: MINT, bottom: 0x1B6A50, alpha: 0.42 });
+    c.halo(NIGHT, 18.0, 0.6);
+}
+
+fn life(s: &mut Stage, w: f32, _: f32) {
+    // Light hangs from above the upper edge, as in the sky
+    for (n, (part, seconds)) in [(0.05, 13.0), (0.42, 17.0)].into_iter().enumerate() {
+        let phase = n as f32 * 0.4;
+        let motions = [Bob { by: (12.0, 0.0), seconds, phase }, Breathe { low: 0.35, seconds: seconds * 0.6, phase }];
+        let wide = w * 0.52;
+        s.layer(&format!("light{n}"), (), [w * part, -40.0, wide, 46.0], &motions, |c| curtain(c, wide, 46.0, n as f32 * 2.3, 0.55));
+    }
 }

@@ -1,5 +1,5 @@
 //! Rainy Window: the time written with a finger on misted glass, and drops that fill.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.50, 0.29), (0.42, 0.575), (0.632, 0.575)] };
 
@@ -120,4 +120,28 @@ fn battery(s: &mut Stage, i: &Info) {
         c.plate(8.0, 3.0, 178.0, 4.0, 2.0, faded(0xFFFFFF, 0.55));
     });
     s.layer("edge", (), [69.0, 125.0, 202.0, 26.0], &[], |c| c.frame(1.5, 1.5, 199.0, 23.0, 11.5, 1.6, faded(0xFFFFFF, 0.8)));
+}
+
+pub const SKIN: Skin = Skin {
+    ink: 0x10141F, soft: 0x36405A, accent: 0x9A3F14, on_accent: 0xFFF1E0, edge: (0xE4EBF7, 0.35),
+    title: font(w!("Segoe Print"), 20.0, 700), body: font(w!("Segoe Print"), 18.5, 700), number: font(w!("Segoe Print"), 56.0, 700),
+    ground, mark: skin::round_mark, life, calm: (0.84, 0.30),
+};
+
+/// A breath on the glass, just large enough to write in.
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.haze(0xCFD8E9, |px, py| {
+        let (dx, dy) = ((px - x - w / 2.0).abs() - w / 2.0 + 34.0, (py - y - h / 2.0).abs() - h / 2.0 + 34.0);
+        let inside = 34.0 - dx.max(0.0).hypot(dy.max(0.0));
+        let uneven = (px * 0.031).sin() * (py * 0.043 + 1.0).cos() + 0.6 * (px * 0.067 + py * 0.039).sin();
+        let t = ((inside + 19.0 + uneven * 4.0) / 30.0).clamp(0.0, 1.0);
+        0.86 * t * t * (3.0 - 2.0 * t) * (1.0 + uneven * 0.03)
+    });
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    for (n, (x, seconds)) in [(w - 13.0, 11.0), (13.0, 14.0)].into_iter().enumerate() {
+        let run = Travel { by: (0.0, 54.0), seconds, phase: n as f32 * 0.45 };
+        s.layer(&format!("bead{n}"), (), [x - 10.0, h - 50.0, 20.0, 26.0], &[run], |c| bead(c, 10.0, 14.0, 5.5));
+    }
 }

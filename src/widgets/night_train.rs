@@ -1,5 +1,5 @@
 //! Night Train: the departure board of a small station. Its letters turn over when the minute changes.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.70, 0.205), (0.652, 0.425), (0.812, 0.425)] };
 
@@ -119,5 +119,36 @@ fn battery(s: &mut Stage, i: &Info) {
     s.layer("nail", (), [79.0, 12.0, 20.0, 20.0], &[], |c| {
         c.disc((10.0, 10.0), 5.0, solid(BRASS));
         c.disc((8.5, 8.5), 1.8, solid(0xFFE6B8));
+    });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: CREAM, soft: 0xC9AE94, accent: AMBER, on_accent: 0x2A1C12, edge: (0x07051A, 0.0),
+    title: Font { tracking: 1.0, ..font(w!("Bahnschrift"), 20.0, 600) }, body: font(w!("Bahnschrift"), 20.0, 400), number: font(w!("Bahnschrift SemiBold Condensed"), 68.0, 600),
+    ground: |c, [x, y, w, h], _| cabinet(c, x, y, w, h), mark, life, calm: (0.18, 0.42),
+};
+
+/// A signal lamp, dark or lit.
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    c.disc(at, r, solid(0x0E0A1C));
+    c.arc_only(at, r - 0.8, 1.6, solid(BRASS));
+    if full {
+        c.haze(AMBER, |x, y| 0.5 * (1.0 - (x - at.0).hypot(y - at.1) / (r * 1.55)).max(0.0));
+        c.disc(at, r * 0.70, Paint { top: 0xFFE2A8, bottom: AMBER, alpha: 1.0 });
+        if r > 7.0 {
+            skin::tick(c, at, r * 0.9, k.on_accent);
+        }
+    }
+}
+
+fn life(s: &mut Stage, w: f32, _: f32) {
+    // A lantern hangs over the upper edge
+    let swing = [Sway { pivot: (18.0, 3.0), degrees: 7.0, seconds: 5.0, phase: 0.1 }];
+    s.layer("lantern", (), [w * 0.60 - 18.0, -12.0, 36.0, 48.0], &swing, |c| {
+        c.haze(AMBER, |x, y| 0.55 * (1.0 - (x - 18.0).hypot(y - 26.0) / 18.0).max(0.0).powi(2));
+        c.line((18.0, 3.0), (18.0, 15.0), 1.6, solid(BRASS));
+        c.plate(11.0, 14.0, 14.0, 4.0, 1.5, solid(BRASS));
+        c.plate(12.5, 18.0, 11.0, 14.0, 3.0, Paint { top: 0xFFF0C4, bottom: AMBER, alpha: 1.0 });
+        c.plate(11.0, 32.0, 14.0, 3.4, 1.5, solid(BRASS));
     });
 }

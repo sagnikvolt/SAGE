@@ -1,5 +1,5 @@
 //! Everything that touches Explorer: the desktop window, the tray icon and its menu.
-use crate::{clock, store, Settings, ALL_BARS, FPS, QUALITY, SCENES};
+use crate::{clock, store, update, widgets, Settings, ALL_BARS, FPS, QUALITY, SCENES};
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -14,8 +14,11 @@ pub const WM_TRAY: u32 = WM_APP + 1;
 /// The gallery sends one of the IDs below in WPARAM.
 pub const WM_CHANGE: u32 = WM_APP + 2;
 /// The gallery asks for the current settings; the answer is `Settings::pack`, `Settings::pack_bars` if WPARAM is 1,
-/// or `Settings::pack_spots` if it is 2.
+/// `Settings::pack_spots` if it is 2, `Settings::pack_more` if it is 3, or `Settings::pack_kind` from `ASK_KIND` on.
 pub const WM_QUERY: u32 = WM_APP + 3;
+/// Tells an open gallery to show the page about updates.
+pub const WM_UPDATES: u32 = WM_APP + 4;
+pub const ASK_KIND: usize = 16;
 pub const CONTROL_CLASS: PCWSTR = w!("SageControl");
 pub const GALLERY_CLASS: PCWSTR = w!("SageGallery");
 
@@ -34,6 +37,12 @@ pub const ID_WIDGETS: u32 = 9;
 pub const ID_CHARGE: u32 = 10;
 /// Puts the widgets of the current scene back where they belong.
 pub const ID_PUT_BACK: u32 = 11;
+/// Whether to look for a new version every day.
+pub const ID_AUTO_UPDATE: u32 = 12;
+/// The gallery's page about updates.
+pub const ID_UPDATES: u32 = 13;
+/// `sage.desk` has changed.
+pub const ID_DESK: u32 = 14;
 /// Added to a switch's ID to set it, instead of flipping it. Repeating these is harmless.
 pub const SET_OFF: u32 = 1 << 16;
 pub const SET_ON: u32 = 2 << 16;
@@ -47,6 +56,21 @@ pub const ID_PLACE: u32 = 500;
 pub const ID_SIZE: u32 = 600;
 /// The usage bars in one scene.
 pub const ID_BARS: u32 = 700;
+/// A widget's own switch; for the clock use `ID_CLOCK`.
+pub const ID_KIND: u32 = 800;
+/// Then the widget times 16, then its style or colour.
+pub const ID_STYLE: u32 = 1000;
+pub const ID_TINT: u32 = 1300;
+
+pub const BACKGROUND: &str = "--background";
+/// Opens the gallery at the page about updates.
+pub const UPDATES: &str = "--updates";
+/// Opens it where notes or tasks are written.
+pub const WRITE_NOTES: &str = "--notes";
+pub const WRITE_TASKS: &str = "--tasks";
+
+/// NIN_BALLOONUSERCLICK, in LPARAM of `WM_TRAY`.
+pub const NOTICE_CLICKED: u32 = WM_USER + 5;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_NAME: PCWSTR = w!("SAGE");
@@ -209,6 +233,20 @@ pub fn remove_tray(hwnd: HWND) {
     }
 }
 
+/// A message from Windows' corner. Clicking it sends `NOTICE_CLICKED`.
+pub fn notify(hwnd: HWND, title: &str, text: &str) {
+    let mut d = tray_data(hwnd);
+    d.uFlags = NIF_INFO;
+    d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+    d.hBalloonIcon = app_icon(unsafe { GetSystemMetrics(SM_CXICON) });
+    let (title, text) = (wide(title), wide(text));
+    d.szInfoTitle[..title.len()].copy_from_slice(&title);
+    d.szInfo[..text.len()].copy_from_slice(&text);
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
+    }
+}
+
 /// Shows the menu and returns the chosen command, or 0.
 pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
     unsafe fn item(m: HMENU, id: u32, text: &str, checked: bool) {
@@ -236,6 +274,11 @@ pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
         submenu(m, w!("Clock"), ID_CLOCK, &clocks, s.clock)?;
         item(m, ID_BARS + s.scene as u32, "PC usage", s.bars >> s.scene & 1 != 0);
         item(m, ID_CHARGE, "Battery", s.battery);
+        let more = CreatePopupMenu()?;
+        for kind in widgets::DATE..widgets::ALL {
+            item(more, ID_KIND + kind as u32, widgets::KINDS[kind].0, s.shows(kind));
+        }
+        AppendMenuW(m, MF_POPUP, more.0 as usize, w!("More widgets"))?;
         submenu(m, w!("Frame rate"), ID_FPS, &FPS.map(|f| format!("{f} fps")), s.fps)?;
         submenu(m, w!("Resolution"), ID_QUALITY, &QUALITY.map(|q| q.0.to_string()), s.quality)?;
         AppendMenuW(m, MF_SEPARATOR, 0, None)?;
@@ -243,6 +286,9 @@ pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
         item(m, ID_BATTERY, "Pause on battery", s.pause_on_battery);
         item(m, ID_AUTOSTART, "Start with Windows", autostart());
         AppendMenuW(m, MF_SEPARATOR, 0, None)?;
+        let new = update::Known::load().newer().filter(|_| update::own_way());
+        let news = new.map_or("Check for updates".into(), |v| format!("Get SAGE {}", update::name(v)));
+        item(m, ID_UPDATES, &news, false);
         item(m, ID_QUIT, "Quit", false);
         Ok::<_, windows::core::Error>(m)
     };
@@ -259,14 +305,56 @@ pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
 
 /// The command that puts a widget here in the current scene.
 pub fn spot_id(kind: usize, spot: clock::Spot) -> u32 {
-    ID_SPOT | (kind as u32) << 28 | (spot.0 as u32) << 14 | spot.1 as u32
+    ID_SPOT | (kind as u32) << 27 | spot_code(spot)
+}
+
+/// A place in 27 bits.
+pub fn spot_code((x, y): clock::Spot) -> u32 {
+    x.min(clock::SPOT_MAX) as u32 * (clock::SPOT_MAX as u32 + 1) + y.min(clock::SPOT_MAX) as u32
+}
+
+pub fn spot_from(code: u32) -> clock::Spot {
+    let row = clock::SPOT_MAX as u32 + 1;
+    (((code & 0x7FF_FFFF) / row).min(clock::SPOT_MAX as u32) as u16, ((code & 0x7FF_FFFF) % row) as u16)
+}
+
+/// Whether the left button is down, and where the mouse is.
+pub fn mouse() -> (bool, POINT) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut at = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut at);
+        // The lowest bit: it was pressed since the last look, however short
+        let main = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        (GetAsyncKeyState(main.0 as i32) as u16 & 0x8001 != 0, at)
+    }
+}
+
+/// Whether the desktop itself is at this point, and no icon was just clicked there.
+pub fn bare_desktop(at: POINT) -> bool {
+    use windows::Win32::UI::Controls::LVM_GETSELECTEDCOUNT;
+    unsafe {
+        let window = WindowFromPoint(at);
+        let name = |window: HWND| {
+            let mut name = [0u16; 32];
+            let n = GetClassNameW(window, &mut name) as usize;
+            String::from_utf16_lossy(&name[..n])
+        };
+        if !["Progman", "WorkerW"].contains(&name(GetAncestor(window, GA_ROOT)).as_str()) {
+            return false;
+        }
+        let mut chosen = 0;
+        if name(window) == "SysListView32" {
+            SendMessageTimeoutW(window, LVM_GETSELECTEDCOUNT, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, Some(&mut chosen));
+        }
+        chosen == 0
+    }
 }
 
 pub fn apply(id: u32, s: &mut Settings) {
     if id & ID_SPOT != 0 {
-        let part = |shift: u32| ((id >> shift & 0x3FFF) as u16).min(clock::SPOT_MAX);
-        if let Some(spots) = s.spots.get_mut((id >> 28 & 7) as usize) {
-            spots[s.scene] = Some((part(14), part(0)));
+        if let Some(spots) = s.spots.get_mut((id >> 27 & 15) as usize) {
+            spots[s.scene] = Some(spot_from(id));
         }
         return;
     }
@@ -280,6 +368,7 @@ pub fn apply(id: u32, s: &mut Settings) {
         ID_ALL_BARS => s.bars = if switch(s.bars != 0) { ALL_BARS } else { 0 },
         ID_WIDGETS => s.widgets = switch(s.widgets),
         ID_CHARGE => s.battery = switch(s.battery),
+        ID_AUTO_UPDATE => s.updates = switch(s.updates),
         ID_PUT_BACK => {
             s.spots.iter_mut().for_each(|spots| spots[s.scene] = None);
             s.clock_place = 0;
@@ -304,6 +393,18 @@ pub fn apply(id: u32, s: &mut Settings) {
             } else if let Some(n) = pick(ID_BARS, SCENES.len()) {
                 let on = switch(s.bars >> n & 1 != 0);
                 s.bars = s.bars & !(1 << n) | (on as u32) << n;
+            } else if let Some(n) = pick(ID_KIND, widgets::ALL) {
+                let on = switch(s.shows(n));
+                match n {
+                    widgets::CLOCK => {}
+                    widgets::USAGE => s.bars = s.bars & !(1 << s.scene) | (on as u32) << s.scene,
+                    widgets::BATTERY => s.battery = on,
+                    _ => s.more = s.more & !(1 << n) | (on as u32) << n,
+                }
+            } else if let Some(n) = pick(ID_STYLE, widgets::ALL * 16).filter(|n| n % 16 < widgets::skin::STYLES.len()) {
+                s.styles[n / 16] = (n % 16) as u8;
+            } else if let Some(n) = pick(ID_TINT, widgets::ALL * 16).filter(|n| n % 16 < widgets::TINTS.len()) {
+                s.tints[n / 16] = (n % 16) as u8;
             }
         }
     }
@@ -355,14 +456,10 @@ pub fn forget_autostart() {
     }
 }
 
-/// Starts another copy of this program: the wallpaper itself, or the gallery.
-pub fn launch(background: bool) {
+/// Starts another copy of this program: the gallery, or the wallpaper itself with `BACKGROUND`.
+pub fn launch(how: Option<&str>) {
     let Ok(exe) = std::env::current_exe() else { return };
-    let mut command = std::process::Command::new(exe);
-    if background {
-        command.arg("--background");
-    }
-    let _ = command.spawn();
+    let _ = std::process::Command::new(exe).args(how).spawn();
 }
 
 pub fn autostart() -> bool {

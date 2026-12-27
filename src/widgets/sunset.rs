@@ -1,5 +1,5 @@
 //! Sunset: the sun goes down behind the date once an hour.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.50, 0.185), (0.40, 0.815), (0.66, 0.815)] };
 
@@ -91,5 +91,48 @@ fn battery(s: &mut Stage, i: &Info) {
         c.block(20.0, 8.0, 160.0, 1.8, faded(0xFFC48A, 0.9));
         c.text(i.power(), &serif(20.0), 100.0, 31.0, solid(CREAM));
         c.text(&charge, &font(w!("Georgia"), 26.0, 700), 100.0, 60.0, solid(SUN));
+    });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: CREAM, soft: 0xF0BFAE, accent: SUN, on_accent: PLUM, edge: (0x250E30, 0.35),
+    title: font(w!("Georgia"), 20.0, 700), body: font(w!("Georgia"), 20.0, 400), number: font(w!("Georgia"), 60.0, 400),
+    ground, mark, life, calm: (0.82, 0.33),
+};
+
+/// The hills at dusk, one behind the other.
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y, w, h, 20.0, Paint { top: 0x7C335E, bottom: 0x3C173F, alpha: 0.92 });
+    let mut hills = c.another();
+    for (n, rgb) in [0x6E2A55, 0x55204A].into_iter().enumerate() {
+        let from = y + h - 46.0 + n as f32 * 20.0;
+        hills.haze(rgb, |px, py| ((py - from - 9.0 * (px * 0.021 + n as f32 * 2.0).sin()) / 1.5).clamp(0.0, 0.75));
+    }
+    let mut round = c.another();
+    round.plate(x, y, w, h, 20.0, solid(0xFFFFFF));
+    let mut outside = c.another();
+    outside.block(0.0, 0.0, 4000.0, 4000.0, solid(0xFFFFFF));
+    outside.cut(&round);
+    hills.cut(&outside);
+    c.lay(&hills);
+    c.frame(x, y, w, h, 20.0, 1.4, Paint { top: 0xFFC48A, bottom: 0x7A2F58, alpha: 0.8 });
+    c.halo(0x250E30, 16.0, 0.55);
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        c.disc(at, r, Paint { top: 0xFFF6CF, bottom: 0xFFB45E, alpha: 1.0 });
+        if r > 7.0 {
+            skin::tick(c, at, r, k.on_accent);
+        }
+    } else {
+        skin::round_mark(c, at, r, false, k);
+    }
+}
+
+fn life(s: &mut Stage, w: f32, _: f32) {
+    s.layer("cloud", (), [w - 86.0, -24.0, 84.0, 40.0], &[Bob { by: (9.0, 0.0), seconds: 13.0, phase: 0.2 }], |c| {
+        c.shape(Paint { top: 0xFFD7A6, bottom: 0xE27F72, alpha: 1.0 }, |x, y| cloud(x - 6.0, y - 4.0, 70.0, 31.0));
+        c.halo(0x250E30, 6.0, 0.35);
     });
 }

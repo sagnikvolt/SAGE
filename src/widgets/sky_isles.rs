@@ -99,3 +99,51 @@ fn battery(s: &mut Stage, i: &Info) {
         label(c, &value, 57.0, 67.0, 43.0, 104.0, if low {LOW} else {PAPER});
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: PAPER, soft: 0xD2EDFF, accent: B, on_accent: INK, edge: (INK, 0.0),
+    title: font(w!("Georgia"), 20.0, 700),
+    body: font(w!("Segoe UI"), 20.0, 400),
+    number: font(w!("Georgia"), 60.0, 700),
+    ground, mark, life, calm: (0.41, 0.56),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y + 4.0, w, h, 23.0, solid(INK));
+    c.plate(x, y, w, h, 23.0, Paint { top: 0x315B83, bottom: 0x203B5A, alpha: 1.0 });
+    c.frame(x, y, w, h, 23.0, 3.0, solid(PAPER));
+    for (n, hue) in [A, B, C, A].into_iter().enumerate() {
+        let u = x + 23.0 + n as f32 * 13.0;
+        c.poly(&[(u, y + 2.0), (u + 11.0, y + 2.0), (u + 5.5, y + 14.0)], solid(hue));
+    }
+    // Two banks of cloud, with warm sunlit tops.
+    for j in 0..((w - 32.0) / 9.0) as usize {
+        let u = x + 18.0 + j as f32 * 9.0;
+        let r = 7.5 + 3.0 * (u * 0.12 + h).sin();
+        let v = y + h - 3.0;
+        c.disc((u, v), r, solid(if j % 3 == 1 { PAPER } else { 0xDFEBFF }));
+        c.disc((u, v + 2.0), r - 1.0, solid(0x96C9ED));
+        c.block(u - 5.0, v + 1.0, 10.0, 3.0, solid(0x96C9ED));
+    }
+    c.halo(INK, 8.0, 0.5);
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    super::skin::round_mark(c, at, r, full, k);
+    c.block(at.0 - r * 0.32, at.1 + r - 0.5, r * 0.64, 2.4, solid(if full { B } else { k.soft }));
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    // Offset the motion so nearby cards do not move in lockstep.
+    let phase = (h * 0.013 + w * 0.019).fract();
+    s.layer("aerostat", (), [-16.0, h * 0.52 - 19.0, 32.0, 40.0],
+        &[Bob { by: (1.0, 7.0), seconds: 8.0, phase: (phase + 0.4).fract() }], |c| {
+            balloon(c, 16.0, 15.0, 13.0, A);
+        });
+    s.layer("cloud", (), [w * 0.54, h - 16.0, 40.0, 20.0],
+        &[Bob { by: (12.0, 0.0), seconds: 13.0, phase: (phase + 0.3).fract() }], |c| {
+            for (x, r) in [(8.0, 6.0), (19.0, 9.0), (30.0, 6.0)] {
+                c.disc((x, 15.0 - r * 0.5), r, solid(PAPER));
+            }
+        });
+}

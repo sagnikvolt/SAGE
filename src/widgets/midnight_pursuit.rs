@@ -96,3 +96,63 @@ fn battery(s: &mut Stage, i: &Info) {
         label(c, &value, 57.0, 67.0, 43.0, 104.0, if low {LOW} else {PAPER});
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: PAPER, soft: 0xB7C9EC, accent: A, on_accent: INK, edge: (INK, 0.0),
+    title: font(w!("Bahnschrift"), 20.0, 600),
+    body: font(w!("Bahnschrift"), 20.0, 400),
+    number: font(w!("Consolas"), 60.0, 700),
+    ground, mark, life, calm: (0.87, 0.16),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y + 4.0, w, h, 13.0, solid(INK));
+    c.plate(x, y, w, h, 13.0, Paint { top: 0x202846, bottom: 0x11162D, alpha: 1.0 });
+    c.frame(x, y, w, h, 13.0, 3.0, solid(EDGE));
+    c.frame(x + 7.0, y + 7.0, w - 14.0, h - 14.0, 7.0, 1.5, solid(INK));
+    c.block(x + 20.0, y + 6.0, w * 0.28, 3.0, solid(B));
+    c.block(x + w * 0.45, y + h - 9.0, w * 0.55 - 20.0, 3.0, solid(A));
+    // Perspective grid under the dial, like streets seen through glass.
+    let base = y + h - 1.0;
+    for n in -8..=8 {
+        let off = n as f32 * (w - 32.0) / 16.0;
+        let u = x + w * 0.5;
+        c.line((u + off, base), (u + off * 0.75, base - 13.0), 1.0, faded(B, 0.68));
+    }
+    for dy in [0.0, 5.0, 9.0, 12.0] {
+        c.block(x + 14.0 + dy, base - dy, w - 28.0 - dy * 2.0, 1.0, faded(B, 0.65));
+    }
+    c.halo(0x110E30, 10.0, 0.6);
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    let (x, y) = (at.0 - r, at.1 - r);
+    if full {
+        c.plate(x, y, 2.0 * r, 2.0 * r, r * 0.37, solid(k.accent));
+        if r > 7.0 {
+            super::skin::tick(c, at, r, k.on_accent);
+        }
+    } else {
+        c.frame(x, y, 2.0 * r, 2.0 * r, r * 0.37, 2.0, solid(k.soft));
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    // Offset the motion so nearby cards do not move in lockstep.
+    let phase = (h * 0.013 + w * 0.019).fract();
+    s.layer("equalizer", (), [w * 0.37, 2.0, 42.0, 14.0],
+        &[Shine { seconds: 6.0, phase: (phase + 0.35).fract() }], |c| {
+            for n in 0..6 {
+                let v = [5.0, 9.0, 12.0, 6.0, 10.0, 4.0][n];
+                c.block(n as f32 * 7.0, 13.0 - v, 4.0, v, solid(if n < 3 { B } else { A }));
+            }
+        });
+    s.layer("tail lights", (), [w * 0.23, h - 14.0, 34.0, 12.0],
+        &[Travel { by: (w * 0.54, 0.0), seconds: 6.5, phase: (phase + 0.12).fract() }], |c| {
+            for n in 0..6 {
+                c.block(4.0 * n as f32, 5.0, 4.0, 2.0, faded(A, 0.11 * n as f32));
+            }
+            c.block(24.0, 4.0, 5.0, 4.0, solid(PAPER));
+            c.halo(A, 3.0, 1.0);
+        });
+}

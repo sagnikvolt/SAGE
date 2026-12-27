@@ -1,5 +1,5 @@
 //! Wanderer: a hand-drawn map. The marker walks its trail once an hour.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.215, 0.215), (0.185, 0.505), (0.885, 0.135)] };
 
@@ -143,4 +143,24 @@ fn battery(s: &mut Stage, i: &Info) {
         c.disc((84.0, 24.0), 4.0, solid(0xE2BE8C));
         c.disc((84.0, 12.0), 4.0, solid(0xD3AB78));
     });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: INK, soft: 0x80624A, accent: RED, on_accent: 0xFFF6E0, edge: (0xFFFFFF, 0.0),
+    title: font(w!("Palatino Linotype"), 21.0, 700), body: font(w!("Palatino Linotype"), 21.0, 400), number: font(w!("Palatino Linotype"), 62.0, 700),
+    ground: |c, [x, y, w, h], _| map(c, x, y, w, h), mark, life: skin::no_life, calm: (0.78, 0.40),
+};
+
+/// A cross where it was, as on a map; or a place still to find.
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        let d = r * 0.62;
+        c.line((at.0 - d, at.1 - d), (at.0 + d, at.1 + d), r * 0.34, solid(k.accent));
+        c.line((at.0 + d, at.1 - d * 0.9), (at.0 - d * 0.9, at.1 + d), r * 0.34, solid(k.accent));
+    } else {
+        for n in 0..8 {
+            let (sin, cos) = (n as f32 * std::f32::consts::TAU / 8.0).sin_cos();
+            c.disc((at.0 + cos * r * 0.82, at.1 + sin * r * 0.82), (r * 0.13).max(1.0), faded(k.ink, 0.65));
+        }
+    }
 }

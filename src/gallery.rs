@@ -1,7 +1,7 @@
 //! The gallery window: live previews of every scene, plus the settings.
 //! It runs as its own process, so closing it gives back all the memory it used.
 use crate::widgets::{self, show::{Lens, Show}, Want};
-use crate::{clock, gfx::{prepare_scenes, Gpu, Panel, Ready, WindowLook}, shell, shell::animations, Settings, FPS, QUALITY, SCENES};
+use crate::{clock, gfx::{prepare_scenes, Gpu, Panel, Ready, WindowLook}, shell, shell::animations, update, Settings, FPS, QUALITY, SCENES};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{channel, Receiver};
@@ -29,6 +29,9 @@ mod film;
 mod frame;
 mod motion;
 mod mover;
+mod panel;
+mod updates;
+mod write;
 use motion::{blend, key, light, mix, settle, Motion, Spring};
 
 const THUMB: (u32, u32) = (400, 225);
@@ -51,7 +54,17 @@ mod icon {
     pub const PAUSE: &str = "\u{E769}";
     pub const PLAY: &str = "\u{E768}";
     pub const POWER: &str = "\u{E7E8}";
+    pub const GET: &str = "\u{E896}";
+    pub const AGAIN: &str = "\u{E72C}";
     pub const MOVE: &str = "\u{E7C2}";
+    pub const NEXT: &str = "\u{E76C}";
+    pub const UP: &str = "\u{E70E}";
+    pub const DOWN: &str = "\u{E70D}";
+    pub const LESS: &str = "\u{E738}";
+    pub const MORE: &str = "\u{E710}";
+    pub const CROSS: &str = "\u{E711}";
+    pub const CHECK: &str = "\u{E73E}";
+    pub const SPARK: &str = "\u{E734}";
     pub const WINDOW: [&str; 4] = ["\u{E921}", "\u{E922}", "\u{E8BB}", "\u{E923}"];
 }
 
@@ -186,11 +199,12 @@ impl Painter {
     }
 }
 
-/// Clock pictures for the cards, and what they were drawn for.
+/// Pictures of a widget for the cards, what they were drawn for, and how long each was seen.
 #[derive(Default)]
 struct Clocks {
-    key: Option<(usize, u32, u32)>,
+    key: Option<u64>,
     images: Vec<Option<ID2D1Bitmap1>>,
+    ages: Vec<f32>,
     painter: Option<Painter>,
 }
 
@@ -215,9 +229,43 @@ struct Response {
 enum Tab {
     Scenes,
     Widgets,
+    Updates,
+}
+
+/// What is known about new versions.
+struct News {
+    known: update::Known,
+    /// The search that is under way.
+    looking: Option<std::process::Child>,
+    /// Seconds since it was started.
+    since: f32,
+    /// The words on the page, and for how long.
+    said: (String, f32),
+    /// What a version brings, for the one that can be had.
+    table: Option<(Option<update::Version>, Option<update::Table>)>,
+    /// For how long it can be seen, and whether it was opened in a narrow window.
+    seen: f32,
+    open: bool,
+    /// Pictures of its emojis, and those that are still being painted.
+    signs: Vec<(String, Option<ID2D1Bitmap1>)>,
+    painter: Option<Painter>,
+    waiting: Vec<usize>,
 }
 
 struct Fonts {
+    write: IDWriteFactory,
+    large: IDWriteTextFormat,
+    digits: IDWriteTextFormat,
+    /// Takes as many lines as it needs.
+    area: IDWriteTextFormat,
+    right_small: IDWriteTextFormat,
+    centered_small: IDWriteTextFormat,
+    mark: IDWriteTextFormat,
+    drop: IDWriteTextFormat,
+    title: IDWriteTextFormat,
+    quote: IDWriteTextFormat,
+    cell: IDWriteTextFormat,
+    cell_strong: IDWriteTextFormat,
     name: IDWriteTextFormat,
     label: IDWriteTextFormat,
     body: IDWriteTextFormat,
@@ -261,6 +309,17 @@ struct App {
     pointed: Option<usize>, // the widget whose switch is under the mouse
     mover: Option<mover::Mover>,
     place_clock: bool, // the button for it was just used
+    /// The widget whose panel is open, and for how long.
+    picked: usize,
+    picked_age: f32,
+    choosing: Option<usize>, // which of the cities is being changed
+    writing: Option<write::Writing>,
+    write_now: Option<write::Field>, // the desktop asked for it
+    /// The text or list in the panel that can be rolled, and how far it goes.
+    roll: Spring,
+    roll_to: f32,
+    roll_area: Option<(D2D_RECT_F, f32)>,
+    hold: (u64, f32, u32), // the button that is held, for how long, and how often it acted
     last_clock: usize, // what to show when the clock is switched on again
 
     motion: Motion,
@@ -280,6 +339,7 @@ struct App {
     widgets: usize, // how many were laid out so far this frame
     clip: Option<D2D_RECT_F>,
     pointer: bool,
+    beam: bool, // the mouse is over something to write in
     solid: Vec<D2D_RECT_F>, // controls in the strip at the top
     caption: Option<usize>, // the window button under the mouse
     grid: (usize, usize, usize), // first card, how many, columns
@@ -288,6 +348,7 @@ struct App {
     scroll_to: f32,
     max_scroll: f32,
 
+    news: News,
     engine: Option<HWND>,
     settings: Settings,
     running: bool,
@@ -353,6 +414,15 @@ impl App {
                 pointed: None,
                 mover: None,
                 place_clock: false,
+                picked: widgets::CLOCK,
+                picked_age: 9.0,
+                choosing: None,
+                writing: None,
+                write_now: None,
+                roll: Spring::default(),
+                roll_to: 0.0,
+                roll_area: None,
+                hold: Default::default(),
                 last_clock: 1,
                 motion: Motion { still: !animations(), ..Default::default() },
                 cards: [Card::default(); 32],
@@ -369,6 +439,7 @@ impl App {
                 widgets: 0,
                 clip: None,
                 pointer: false,
+                beam: false,
                 solid: Vec::new(),
                 caption: None,
                 grid: (0, 0, 1),
@@ -376,6 +447,7 @@ impl App {
                 scroll: Spring::default(),
                 scroll_to: 0.0,
                 max_scroll: 0.0,
+                news: News { known: update::Known::load(), looking: None, since: 9.0, said: Default::default(), table: None, seen: 0.0, open: false, signs: Vec::new(), painter: None, waiting: Vec::new() },
                 engine: None,
                 settings,
                 running: false,
@@ -389,6 +461,7 @@ impl App {
                 last_frame: Instant::now(),
                 ready,
             };
+            crate::desk::prepare();
             if app.engine().is_none() {
                 app.start();
             }
@@ -417,12 +490,51 @@ impl App {
         self.change(id | if on { shell::SET_ON } else { shell::SET_OFF });
     }
 
+    /// Looks for a new version now.
+    fn look(&mut self) {
+        self.news.since = 0.0;
+        if !cfg!(test) {
+            self.news.looking = update::look();
+        }
+    }
+
+    /// Something outside this window asked for a page: 0 for updates, 1 for notes, 2 for tasks.
+    fn show_page(&mut self, page: usize) {
+        if page == 0 {
+            return self.show_tab(Tab::Updates);
+        }
+        self.show_tab(Tab::Widgets);
+        self.pick(if page == 1 { widgets::NOTES } else { widgets::TASKS });
+        self.write_now = Some(if page == 1 { write::Field::Note } else { write::Field::Task });
+    }
+
+    /// Rolls what is under the mouse, or the page.
+    fn wheel(&mut self, by: f32) {
+        self.touched();
+        let over = self.roll_area.filter(|(r, most)| *most > 0.0 && self.input.mouse.is_some_and(|p| contains(r, p)));
+        match over {
+            Some((_, most)) => self.roll_to = (self.roll_to - by * 0.5).clamp(0.0, most),
+            None => self.scroll_by(by * -0.95),
+        }
+    }
+
+    fn show_tab(&mut self, tab: Tab) {
+        self.stop_writing();
+        (self.roll, self.roll_to, self.roll_area) = (Spring::default(), 0.0, None);
+        (self.news.seen, self.news.open) = (0.0, false);
+        self.tab = tab;
+        self.scroll_to = 0.0;
+        self.cards = [Card::default(); 32];
+        self.tab_age = 0.0;
+        self.touched();
+    }
+
     fn start(&mut self) {
         if cfg!(test) {
             self.running = true;
             return;
         }
-        shell::launch(true);
+        shell::launch(Some(shell::BACKGROUND));
         self.starting = Some(Instant::now());
     }
 
@@ -431,23 +543,46 @@ impl App {
         if cfg!(test) {
             return;
         }
-        let [mut reply, mut bars, mut spots] = [0usize; 3];
-        if let Some(hwnd) = self.engine() {
-            for (i, reply) in [&mut reply, &mut bars, &mut spots].into_iter().enumerate() {
-                unsafe {
-                    SendMessageTimeoutW(hwnd, shell::WM_QUERY, WPARAM(i), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(reply));
-                }
-            }
+        if self.news.looking.is_none() {
+            self.news.known = update::Known::load(); // the wallpaper looks as well
         }
+        crate::desk::refresh();
+        let engine = self.engine();
+        let ask = |what: usize| {
+            let mut reply = 0usize;
+            if let Some(hwnd) = engine {
+                unsafe { SendMessageTimeoutW(hwnd, shell::WM_QUERY, WPARAM(what), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut reply)) };
+            }
+            reply as isize
+        };
+        let reply = ask(0);
         self.running = reply != 0;
         if self.running {
-            let old = self.settings.bars;
-            self.settings = Settings::unpack(reply as isize);
-            self.settings.bars = if bars != 0 { bars as u32 } else { old };
-            if spots != 0 {
-                self.settings.unpack_spots(spots as isize);
+            let old = self.settings;
+            let mut new = Settings::unpack(reply);
+            (new.bars, new.more, new.styles, new.tints) = (old.bars, old.more, old.styles, old.tints);
+            (1..widgets::ALL).for_each(|kind| new.spots[kind] = old.spots[kind]);
+            if let bars @ 1.. = ask(1) {
+                new.bars = bars as u32;
             }
+            let spots = ask(2);
+            if spots != 0 {
+                new.unpack_spots(spots);
+            }
+            let more = ask(3);
+            if more != 0 && more != new.pack_more() {
+                for kind in 0..widgets::ALL {
+                    let v = ask(shell::ASK_KIND + kind);
+                    if v != 0 {
+                        new.unpack_kind(kind, v);
+                    }
+                }
+            }
+            self.settings = new;
             self.starting = None;
+        }
+        if !self.running && crate::desk::held().timer.over_now() {
+            crate::desk::change(|d| { d.timer.over(crate::desk::now()); }); // otherwise the wallpaper does it, and says so
         }
         self.starting = self.starting.filter(|t| t.elapsed() < Duration::from_secs(5));
         self.autostart = shell::autostart();
@@ -634,6 +769,9 @@ impl App {
 
     fn key(&mut self, key: VIRTUAL_KEY) {
         self.touched();
+        if self.write_key(key) {
+            return;
+        }
         let last = self.widgets.saturating_sub(1);
         let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         let (first, count, columns) = self.grid;
@@ -660,7 +798,7 @@ impl App {
         let card = self.input.focus.and_then(|f| f.checked_sub(first)).filter(|&i| i < count);
         self.input.focus = Some(match (self.input.focus, card) {
             // The arrows start at the wallpaper that is on, and move by rows as well
-            (None, _) if arrow && count > 0 => first + if self.tab == Tab::Widgets { self.settings.clock.saturating_sub(1) } else { self.settings.scene },
+            (None, _) if arrow && count > 0 => first + if self.tab == Tab::Widgets { self.look_of().min(count - 1) } else { self.settings.scene },
             (_, Some(i)) if key == VK_DOWN => first + if i + columns < count { i + columns } else { i },
             (_, Some(i)) if key == VK_UP && i >= columns => first + i - columns,
             (None, _) => 0,
@@ -717,7 +855,27 @@ impl Fonts {
                 Ok(f)
             };
             let (left, middle) = (DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_CENTER);
+            let area = format(words, 13.5, DWRITE_FONT_WEIGHT_NORMAL, left)?;
+            area.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            area.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            let title = format(large, 34.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?;
+            title.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            let quote = format(large, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?;
+            quote.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            let cell = format(words, 13.0, DWRITE_FONT_WEIGHT_NORMAL, left)?;
+            let cell_strong = format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?;
+            for f in [&title, &quote, &cell, &cell_strong] {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            }
             Ok(Fonts {
+                title, quote, cell, cell_strong,
+                large: format(large, 27.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
+                digits: format(large, 40.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?,
+                area,
+                right_small: format(words, 12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
+                centered_small: format(words, 12.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
+                mark: format(icons, 16.0, DWRITE_FONT_WEIGHT_NORMAL, left)?,
+                drop: format(icons, 25.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
                 name: format(large, 46.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
                 label: format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
                 body: format(words, 13.5, DWRITE_FONT_WEIGHT_NORMAL, left)?,
@@ -726,6 +884,7 @@ impl Fonts {
                 centered: format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?,
                 icon: format(icons, 13.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
                 small_icon: format(icons, 10.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
+                write,
             })
         }
     }
@@ -859,27 +1018,40 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 a.touched();
             }),
             WM_LBUTTONDOWN => with(&mut |a| {
+                SetCapture(hwnd); // a selection may go on outside
                 a.input.press = Some(point());
                 a.input.focus = None;
                 a.touched();
             }),
             WM_LBUTTONUP => with(&mut |a| {
+                let _ = ReleaseCapture();
                 a.input.click = a.input.press.take().map(|down| (down, point()));
                 a.touched();
                 let _ = a.frame(); // at once, so that a second quick click cannot replace this one
             }),
             WM_MOUSEWHEEL => with(&mut |a| {
                 a.input.focus = None;
-                a.scroll_by((wp.0 >> 16) as i16 as f32 * -0.95);
+                a.wheel((wp.0 >> 16) as i16 as f32);
             }),
             WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => {
-                let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                let mut busy = false;
+                with(&mut |a| {
+                    busy = a.writing.is_some() || a.choosing.is_some();
+                    a.stop_writing();
+                    a.choosing = None;
+                    a.touched();
+                });
+                if !busy {
+                    let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
             }
+            WM_CHAR => with(&mut |a| a.write_char(wp.0 as u16)),
+            WM_KILLFOCUS | WM_ENDSESSION => with(&mut |a| a.keep_writing()),
             WM_KEYDOWN => with(&mut |a| a.key(VIRTUAL_KEY(wp.0 as u16))),
             WM_SETCURSOR if lp.0 as u32 & 0xFFFF == HTCLIENT => {
-                let mut hand = false;
-                with(&mut |a| hand = a.pointer);
-                SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).unwrap_or_default());
+                let (mut hand, mut beam) = (false, false);
+                with(&mut |a| (hand, beam) = (a.pointer, a.beam));
+                SetCursor(LoadCursorW(None, if beam { IDC_IBEAM } else if hand { IDC_HAND } else { IDC_ARROW }).unwrap_or_default());
                 return LRESULT(1);
             }
             WM_GETMINMAXINFO => {
@@ -892,8 +1064,12 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
+            shell::WM_UPDATES => with(&mut |a| a.show_page(wp.0)),
             WM_ERASEBKGND => return LRESULT(1),
-            WM_DESTROY => PostQuitMessage(0),
+            WM_DESTROY => {
+                with(&mut |a| a.stop_writing());
+                PostQuitMessage(0)
+            }
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
         }
         LRESULT(0)
@@ -901,12 +1077,16 @@ extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 pub fn run() -> Result<()> {
+    let page = [shell::UPDATES, shell::WRITE_NOTES, shell::WRITE_TASKS].iter().position(|page| std::env::args().any(|a| a == *page));
     unsafe {
         if let Ok(open) = FindWindowW(shell::GALLERY_CLASS, None) {
             if IsIconic(open).as_bool() {
                 let _ = ShowWindow(open, SW_RESTORE);
             }
             let _ = SetForegroundWindow(open);
+            if let Some(page) = page {
+                let _ = PostMessageW(open, shell::WM_UPDATES, WPARAM(page), LPARAM(0));
+            }
             return Ok(());
         }
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -935,7 +1115,10 @@ pub fn run() -> Result<()> {
         // Applies the window's own top
         SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)?;
 
-        let app = App::new(hwnd)?;
+        let mut app = App::new(hwnd)?;
+        if let Some(page) = page {
+            app.show_page(page);
+        }
         APP.with(|a| *a.borrow_mut() = Some(app));
         draw(hwnd); // so that it never opens empty
         let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);

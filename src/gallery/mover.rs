@@ -137,7 +137,7 @@ impl App {
                 if mover.put_back {
                     self.change(shell::ID_PUT_BACK);
                 }
-                for kind in 0..3 {
+                for kind in 0..widgets::ALL {
                     let spot = new.spots[kind][new.scene];
                     if let Some(at) = spot.filter(|_| spot != self.settings.spots[kind][new.scene]) {
                         self.change(shell::spot_id(kind, at));

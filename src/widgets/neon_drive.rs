@@ -1,5 +1,5 @@
 //! Neon Drive: the lit instruments of a car at night.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.18, 0.19), (0.452, 0.85), (0.655, 0.85)] };
 
@@ -111,4 +111,32 @@ fn battery(s: &mut Stage, i: &Info) {
         c.text(&charge, &font(w!("Bahnschrift SemiBold Condensed"), 20.0, 600), 45.0, 20.0, solid(0xFFFFFF));
     });
     needle(s, "needle", 92.0, 86.0, Level::Battery, rgb);
+}
+
+pub const SKIN: Skin = Skin {
+    ink: 0xFFFFFF, soft: 0xD9A8F0, accent: CYAN, on_accent: 0x0B1730, edge: (PINK, 0.45),
+    title: Font { italic: true, tracking: 1.5, ..font(w!("Bahnschrift"), 20.0, 600) }, body: font(w!("Bahnschrift"), 20.0, 400),
+    number: Font { italic: true, ..font(w!("Bahnschrift"), 60.0, 700) },
+    ground: |c, [_, _, w, h], _| glass(c, w + 52.0, h + 52.0, 22.0, PINK), mark, life, calm: (0.83, 0.30),
+};
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        let mut tube = c.another();
+        tube.disc(at, r * 0.86, solid(light(CYAN)));
+        if r > 7.0 {
+            skin::tick(&mut tube, at, r * 0.9, k.on_accent);
+        }
+        tube.halo(CYAN, 5.0, 0.9);
+        c.lay(&tube);
+    } else {
+        c.arc_only(at, r - 1.2, 2.0, faded(PINK, 0.75));
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    // A light runs along the tube
+    s.layer("run", (), [-6.0, -6.0, w + 12.0, h + 12.0], &[Shine { seconds: 8.0, phase: 0.2 }], |c| {
+        c.frame(6.0, 6.0, w, h, 22.0, 3.0, faded(light(PINK), 0.9));
+    });
 }

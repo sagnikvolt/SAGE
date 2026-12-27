@@ -98,3 +98,72 @@ fn battery(s: &mut Stage, i: &Info) {
         label(c, &value, 57.0, 67.0, 43.0, 104.0, if low {LOW} else {INK});
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: INK, soft: 0x553037, accent: 0x702135, on_accent: PAPER, edge: (INK, 0.0),
+    title: font(w!("Georgia"), 20.0, 700),
+    body: font(w!("Constantia"), 20.0, 400),
+    number: font(w!("Georgia"), 60.0, 700),
+    ground, mark, life, calm: (0.45, 0.46),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y + 4.0, w, h, 12.0, solid(INK));
+    c.plate(x, y, w, h, 12.0, Paint { top: 0xFFD28A, bottom: 0xEDA45A, alpha: 1.0 });
+    c.frame(x, y, w, h, 12.0, 3.0, solid(INK));
+    c.frame(x + 7.0, y + 7.0, w - 14.0, h - 14.0, 6.0, 1.5, solid(EDGE));
+    for u in [x + 10.0, x + w - 10.0] {
+        for v in [y + 10.0, y + h - 10.0] {
+            c.disc((u, v), 4.0, solid(INK));
+            c.disc((u - 0.5, v - 1.0), 2.0, solid(PAPER));
+        }
+    }
+    // Stained wood and a strip of meadow with little daisies.
+    c.haze(EDGE, |u, v| {
+        if u < x + 10.0 || u > x + w - 10.0 || v < y + 10.0 || v > y + h - 7.0 {
+            return 0.0;
+        }
+        let grain = v + 2.0 * (u * 0.035 + (v * 0.14).sin()).sin();
+        0.058 * (grain * 1.7).sin().max(0.0)
+    });
+    let base = y + h - 1.0;
+    for j in 0..((w - 40.0) / 4.0) as usize {
+        let u = x + 20.0 + j as f32 * 4.0;
+        let rise = 5.0 + 3.0 * (u * 0.07 + h).sin() + (j % 3) as f32;
+        c.block(u, base - rise, 4.1, rise, solid(0x557B40));
+        c.block(u, base - rise, 4.1, 2.0, solid(0xBBD55D));
+        if j % 13 == 4 {
+            c.disc((u, base - rise - 1.0), 3.4, solid(PAPER));
+            c.disc((u, base - rise - 1.0), 1.6, solid(EDGE));
+        }
+    }
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    let (x, y) = at;
+    c.line((x - r * 0.76, y - r), (x - r * 0.76, y + r), 2.0, solid(INK));
+    let flag = [(x - r * 0.76, y - r * 0.85), (x + r, y - r * 0.85),
+        (x + r * 0.6, y - r * 0.1), (x + r, y + r * 0.56), (x - r * 0.76, y + r * 0.56)];
+    if full {
+        c.poly(&flag, solid(k.accent));
+        if r > 7.0 {
+            super::skin::tick(c, (x, y - 1.0), 0.85 * r, PAPER);
+        }
+    } else {
+        for pair in flag.windows(2) {
+            c.line(pair[0], pair[1], 1.6, solid(k.soft));
+        }
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    // Offset the motion so nearby cards do not move in lockstep.
+    let phase = (h * 0.013 + w * 0.019).fract();
+    s.layer("ribbon", (), [w * 0.33, -12.0, 40.0, 32.0],
+        &[Sway { pivot: (3.0, 28.0), degrees: 6.0, seconds: 5.0, phase: (phase + 0.2).fract() }], |c| {
+            c.block(2.0, 1.0, 4.0, 26.0, solid(INK));
+            c.poly(&[(6.0, 2.0), (38.0, 2.0), (30.0, 10.0), (38.0, 18.0), (6.0, 18.0)], solid(INK));
+            c.poly(&[(6.0, 4.0), (33.0, 4.0), (27.0, 10.0), (33.0, 16.0), (6.0, 16.0)], solid(B));
+            c.block(9.0, 6.0, 12.0, 2.0, solid(PAPER));
+        });
+}

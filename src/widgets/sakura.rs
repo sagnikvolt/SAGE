@@ -1,5 +1,5 @@
 //! Sakura: strips of paper that hang in the wind, and twigs that come into bloom.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.165, 0.275), (0.265, 0.84), (0.475, 0.84)] };
 
@@ -117,4 +117,30 @@ fn battery(s: &mut Stage, i: &Info) {
         c.text(&charge, &brush(33.0, 700), 125.0, 168.0, solid(RED));
         c.text(i.power(), &brush(23.0, 700), 125.0, 199.0, solid(if i.low() { RED } else { INK }));
     });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: INK, soft: 0x7A5F86, accent: RED, on_accent: 0xFFFFFF, edge: (0xFFFFFF, 0.0),
+    title: font(w!("Constantia"), 21.0, 700), body: font(w!("Constantia"), 21.0, 400), number: font(w!("Constantia"), 62.0, 400),
+    ground, mark, life, calm: (0.83, 0.60),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    paper(c, x, y, w, h);
+    blossom(c, x + w - 8.0, y + 5.0, 19.0, 5, 0.3);
+    blossom(c, x + w - 31.0, y - 4.0, 11.0, 5, 1.0);
+}
+
+/// A bud, or the blossom.
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        blossom(c, at.0, at.1, r * 1.18, 5, 0.0);
+    } else {
+        skin::round_mark(c, at, r, false, k);
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    let run = [Travel { by: (9.0, h * 0.85), seconds: 15.0, phase: 0.3 }, Sway { pivot: (12.0, 12.0), degrees: 38.0, seconds: 4.6, phase: 0.0 }];
+    s.layer("petal", (), [w - 15.0, 8.0, 24.0, 24.0], &run, petal);
 }

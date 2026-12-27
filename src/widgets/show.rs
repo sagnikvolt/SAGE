@@ -17,6 +17,8 @@ struct Kept {
     old: Option<ID3D11ShaderResourceView>,
     size: (f32, f32),
     changed: f32,
+    /// It changes all the time, which is no reason to draw more often.
+    calm: bool,
 }
 
 struct Shown {
@@ -38,12 +40,14 @@ pub struct Show {
     key: Option<u64>,
     job: Option<Job>,
     asked: Option<Want>,
-    levels: [f32; 4],
-    goals: [f32; 4],
+    levels: [f32; 5],
+    goals: [f32; 5],
     time: f32,
     /// The user switched animations off in Windows.
     pub still: bool,
     fresh: bool,
+    /// For what `arrange` found the places.
+    placed: u64,
 }
 
 /// How to draw them, other than in their places.
@@ -67,7 +71,7 @@ impl Show {
     pub fn new(size: (u32, u32), free: clock::Area) -> Self {
         Show {
             size, free, scene: usize::MAX, unit: 1.0, kept: HashMap::new(), pieces: Vec::new(), key: None, job: None, asked: None,
-            levels: [0.0; 4], goals: [0.0; 4], time: 0.0, still: false, fresh: true,
+            levels: [0.0; 5], goals: [0.0; 5], time: 0.0, still: false, fresh: true, placed: 0,
         }
     }
 
@@ -132,7 +136,7 @@ impl Show {
             let size = (image.w as f32, image.h as f32);
             let before = self.kept.remove(&layer.name).filter(|k| k.size == size && !self.still);
             let changed = if before.is_some() { self.time } else { f32::MIN };
-            self.kept.insert(layer.name, Kept { key: layer.key, view, old: before.map(|k| k.view), size, changed });
+            self.kept.insert(layer.name, Kept { key: layer.key, view, old: before.map(|k| k.view), size, changed, calm: layer.motions.iter().any(|m| matches!(m, Motion::Tick)) });
         }
         self.kept.retain(|name, _| names.contains(name));
         let old = std::mem::take(&mut self.pieces);
@@ -141,9 +145,10 @@ impl Show {
             // One that was there already does not arrive again
             let first = piece.layers.first().map(|l| l.name);
             let born = old.iter().find(|o| o.piece.layers.first().map(|l| l.name) == first).map(|o| o.born);
-            let born = born.unwrap_or(if self.still { f32::MIN } else { time + piece.kind as f32 * 0.14 });
+            let born = born.unwrap_or(if self.still { f32::MIN } else { time + piece.kind.min(8) as f32 * 0.14 });
             Shown { piece, at: (0.0, 0.0), born }
         }).collect();
+        self.placed = 0;
         if std::mem::take(&mut self.fresh) && self.still {
             self.levels = self.goals;
         }
@@ -153,7 +158,15 @@ impl Show {
 
     /// Puts the widgets where the settings say.
     pub fn arrange(&mut self, s: &Settings) {
-        let pieces: Vec<Piece> = self.pieces.iter().map(|p| Piece { layers: Vec::new(), ..p.piece }).collect();
+        // This is asked for with every picture, so it is only worked out when something is different
+        let sizes: Vec<_> = self.pieces.iter().map(|p| (p.piece.kind, [p.piece.size.0, p.piece.size.1, p.piece.anchor.0, p.piece.anchor.1].map(f32::to_bits))).collect();
+        let spots: [_; ALL] = std::array::from_fn(|kind| s.spots[kind][s.scene]);
+        let placed = hashed((sizes, spots, s.scene, s.clock_place, s.clock > 1, self.unit.to_bits(), self.size, self.free));
+        if self.placed == placed {
+            return;
+        }
+        self.placed = placed;
+        let pieces: Vec<Piece> = self.pieces.iter().map(|p| Piece { layers: Vec::new(), buttons: Vec::new(), ..p.piece }).collect();
         for (shown, at) in self.pieces.iter_mut().zip(super::arrange(s, &pieces, self.unit, self.size, self.free)) {
             shown.at = at;
         }
@@ -166,6 +179,14 @@ impl Show {
             let (x, y) = p.at;
             (p.piece.kind, [x, y, x + p.piece.size.0 * u, y + p.piece.size.1 * u], (x + p.piece.anchor.0 * u, y + p.piece.anchor.1 * u))
         }).collect()
+    }
+
+    /// What a click at this point of the picture is meant for.
+    pub fn hit(&self, (x, y): (f32, f32)) -> Option<Action> {
+        self.pieces.iter().rev().flat_map(|p| p.piece.buttons.iter().rev().map(move |b| (p.at, b))).find(|(at, (_, a))| {
+            let (x, y) = ((x - at.0) / self.unit - a[0], (y - at.1) / self.unit - a[1]);
+            (0.0..a[2]).contains(&x) && (0.0..a[3]).contains(&y)
+        }).map(|(_, b)| b.0)
     }
 
     /// How high the clock for this wallpaper is, before it is made larger or smaller.
@@ -190,7 +211,7 @@ impl Show {
     /// Whether a widget arrives or changes: worth a few more pictures a second.
     pub fn lively(&self) -> bool {
         self.pieces.iter().any(|p| self.time - p.born < ARRIVE)
-            || self.kept.values().any(|k| self.time - k.changed < FLIP)
+            || self.kept.values().any(|k| !k.calm && self.time - k.changed < FLIP)
     }
 
     fn level(&self, l: Level, parts: [f32; 2]) -> f32 {
@@ -199,6 +220,7 @@ impl Show {
             Level::Processor => self.levels[1],
             Level::Memory => self.levels[2],
             Level::Battery => self.levels[3],
+            Level::Timer => self.levels[4],
             Level::Minute => parts[0],
             Level::Hour => parts[1],
         }
@@ -232,7 +254,7 @@ impl Show {
                 if p.crisp && at.turn == 0.0 {
                     at.shift = ((at.shift.0 * u).round() / u, (at.shift.1 * u).round() / u);
                 }
-                let changing = ((self.time - kept.changed) / if flip { FLIP } else { CHANGE }).clamp(0.0, 1.0);
+                let changing = ((self.time - kept.changed) / if flip { FLIP } else if kept.calm { 0.22 } else { CHANGE }).clamp(0.0, 1.0);
                 let put = |view: &ID3D11ShaderResourceView, alpha: f32, tall: f32| {
                     let scale = lens.zoom;
                     let (sin, cos) = at.turn.sin_cos();
@@ -371,7 +393,7 @@ impl Move {
                 }
             }
             Motion::Soft(edge) => self.soft = edge,
-            Motion::Flip => {}
+            Motion::Flip | Motion::Tick => {}
         }
     }
 }

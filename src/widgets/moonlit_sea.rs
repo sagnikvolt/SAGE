@@ -1,5 +1,5 @@
 //! Moonlit Sea: the time stands on the horizon, and the water carries its reflection.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.845, 0.585), (0.255, 0.80), (0.465, 0.80)] };
 
@@ -93,4 +93,41 @@ fn battery(s: &mut Stage, i: &Info) {
         c.text(i.power(), &serif(21.0), 100.0, 54.0, solid(PALE));
         c.halo(DEEP, 9.0, 1.0);
     });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: SILVER, soft: PALE, accent: 0xDCE8FF, on_accent: 0x0C1730, edge: (DEEP, 0.5),
+    title: font(w!("Palatino Linotype"), 20.0, 700), body: font(w!("Palatino Linotype"), 20.0, 400), number: font(w!("Palatino Linotype"), 60.0, 400),
+    ground, mark, life, calm: (0.20, 0.32),
+};
+
+/// Night air above, and the sea along the lower edge.
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y, w, h, 16.0, Paint { top: 0x15233F, bottom: 0x0A1428, alpha: 0.80 });
+    c.frame(x, y, w, h, 16.0, 1.2, Paint { top: SILVER, bottom: 0x5F7DB0, alpha: 0.45 });
+    c.halo(DEEP, 18.0, 0.65);
+}
+
+/// The moon, full or only its rim.
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        c.disc(at, r, Paint { top: 0xFFFFFF, bottom: 0xB9CBEC, alpha: 1.0 });
+        if r > 7.0 { skin::tick(c, at, r, k.on_accent) } else { c.disc((at.0 - r * 0.2, at.1 + r * 0.2), r * 0.24, faded(0x7F95BE, 0.5)) }
+    } else {
+        c.shape(faded(PALE, 0.8), |x, y| ((x - at.0).hypot(y - at.1) - r).max(r * 0.96 - (x - at.0 - r * 0.38).hypot(y - at.1 + r * 0.24)));
+        c.arc_only(at, r - 0.8, 1.0, faded(PALE, 0.4));
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    for n in 0..2 {
+        let motions = [Bob { by: (7.0 - n as f32 * 14.0, 0.0), seconds: 9.0 + n as f32 * 4.0, phase: n as f32 * 0.3 }, Breathe { low: 0.45, seconds: 6.0 + n as f32, phase: n as f32 * 0.5 }];
+        s.layer(&format!("swell{n}"), (), [22.0, h - 10.0 + n as f32 * 4.0, w - 44.0, 12.0], &motions, |c| {
+            let wide = w - 44.0;
+            c.haze(SILVER, |x, y| {
+                let line = 5.0 + 1.8 * (x * 0.075 + n as f32 * 2.0).sin();
+                0.75 * (1.3 - (y - line).abs()).clamp(0.0, 1.0) * (x.min(wide - x) / 60.0).clamp(0.0, 1.0)
+            });
+        });
+    }
 }

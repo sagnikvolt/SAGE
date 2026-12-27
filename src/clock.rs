@@ -161,11 +161,11 @@ pub struct Paint {
     pub alpha: f32,
 }
 
-pub fn solid(rgb: u32) -> Paint {
+pub const fn solid(rgb: u32) -> Paint {
     Paint { top: rgb, bottom: rgb, alpha: 1.0 }
 }
 
-pub fn faded(rgb: u32, alpha: f32) -> Paint {
+pub const fn faded(rgb: u32, alpha: f32) -> Paint {
     Paint { top: rgb, bottom: rgb, alpha }
 }
 
@@ -178,14 +178,18 @@ pub struct Font {
     pub tracking: f32,
 }
 
-pub fn font(face: PCWSTR, size: f32, weight: i32) -> Font {
+pub const fn font(face: PCWSTR, size: f32, weight: i32) -> Font {
     Font { face, size, weight, italic: false, tracking: 0.0 }
 }
+
+/// One thread at a time: when several measure or write text, Windows now and then gives a width that is far off.
+static TEXT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// How wide a line of text is, in 1080p pixels.
 pub fn width(s: &str, f: &Font) -> f32 {
     const K: f32 = 4.0; // measured larger, as sizes are whole pixels
     let wide: Vec<u16> = s.encode_utf16().collect();
+    let _turn = TEXT.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         let dc = CreateCompatibleDC(None);
         let handle = CreateFontIndirectW(&f.windows(K));
@@ -295,6 +299,7 @@ impl Canvas {
         let wide: Vec<u16> = s.encode_utf16().collect();
         let (w, h) = (self.image.w, self.image.h);
         unsafe {
+            let turn = TEXT.lock().unwrap_or_else(|e| e.into_inner());
             let handle = CreateFontIndirectW(&f.windows(k));
             let old = SelectObject(self.dc, handle);
             let tracking = (f.tracking * k).round() as i32;
@@ -313,6 +318,7 @@ impl Canvas {
             let _ = GdiFlush();
             SelectObject(self.dc, old);
             let _ = DeleteObject(handle);
+            drop(turn);
 
             let mask = std::slice::from_raw_parts(self.bits, w * SS * h * SS);
             let (y0, y1) = ((baseline - f.size * 0.72) * self.unit, baseline * self.unit);
@@ -447,6 +453,12 @@ impl Canvas {
         let ring = move |x: f32, y: f32| ((x - c.0).hypot(y - c.1) - r).abs() - width / 2.0;
         self.shape(faint, ring);
         self.shape(bright, move |x, y| if angle(x, y) <= turn { ring(x, y) } else { 1e6 });
+    }
+
+    /// A whole ring of one paint.
+    pub fn arc_only(&mut self, c: (f32, f32), r: f32, width: f32, paint: Paint) {
+        let o = r + width / 2.0;
+        self.shape_in([c.0 - o, c.1 - o, c.0 + o, c.1 + o], paint, |x, y| ((x - c.0).hypot(y - c.1) - r).abs() - width / 2.0);
     }
 
     /// Puts a blurred copy of everything drawn so far behind it.
@@ -614,6 +626,15 @@ impl Now {
 
     pub fn digits(&self, separator: &str) -> String {
         format!("{}{separator}{:02}", self.hour_text(), self.minute())
+    }
+
+    /// The time on another clock, in the same form.
+    pub fn of(&self, t: &SYSTEMTIME) -> String {
+        Now { time: *t, ..*self }.digits(":")
+    }
+
+    pub fn day(&self) -> [i32; 3] {
+        crate::desk::date_of(&self.time)
     }
 
     /// The date in the user's own language, or nothing if it is switched off.

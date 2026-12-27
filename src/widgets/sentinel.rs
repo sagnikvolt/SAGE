@@ -93,3 +93,58 @@ fn battery(s: &mut Stage, i: &Info) {
         label(c, &value, 57.0, 67.0, 43.0, 104.0, if low {LOW} else {PAPER});
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: PAPER, soft: 0xDDC6D8, accent: A, on_accent: INK, edge: (INK, 0.0),
+    title: font(w!("Bahnschrift"), 20.0, 600),
+    body: font(w!("Segoe UI"), 20.0, 400),
+    number: font(w!("Bahnschrift"), 60.0, 600),
+    ground, mark, life, calm: (0.445, 0.69),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y + 4.0, w, h, 26.0, solid(INK));
+    c.plate(x, y, w, h, 26.0, Paint { top: 0xFFF2CC, bottom: 0xD7A499, alpha: 1.0 });
+    c.frame(x, y, w, h, 26.0, 3.0, solid(INK));
+    c.plate(x + 10.0, y + 10.0, w - 20.0, h - 20.0, 17.0, solid(INK));
+    for u in [x + 6.0, x + w - 6.0] {
+        c.disc((u, y + h * 0.51), 4.0, solid(INK));
+        c.disc((u, y + h * 0.51), 2.2, solid(A));
+    }
+    // Cut vents, a recessed grille and a little light reflected in the visor.
+    let base = y + h - 5.0;
+    for n in -4..=4 {
+        let u = x + w * 0.5 + n as f32 * 7.0;
+        c.line((u - 1.5, base + 2.0), (u + 1.5, base - 2.0), 3.0, solid(INK));
+    }
+    for u in [x + 23.0, x + w - 51.0] {
+        c.plate(u, base - 3.0, 28.0, 6.0, 3.0, solid(INK));
+        c.plate(u + 2.0, base - 1.5, 24.0, 3.0, 1.5, solid(B));
+    }
+    c.haze(A, |u, v| {
+        let d = (u - x - w * 0.47).hypot((v - y - 8.0) * 2.0);
+        0.36 * (1.0 - d / 64.0).max(0.0).powi(2)
+    });
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    c.disc(at, r, solid(EDGE));
+    c.disc(at, r - 1.8, solid(if full { k.accent } else { 0x3E3054 }));
+    if full && r > 7.0 {
+        super::skin::tick(c, at, r, k.on_accent);
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    // Offset the motion so nearby cards do not move in lockstep.
+    let phase = (h * 0.013 + w * 0.019).fract();
+    s.layer("sensor", (), [w * 0.47 - 22.0, -7.0, 44.0, 22.0], &[], |c| {
+        c.plate(0.0, 1.0, 44.0, 20.0, 9.0, solid(INK));
+        c.plate(5.0, 6.0, 34.0, 10.0, 5.0, solid(0x38506A));
+    });
+    s.layer("beam", (), [w * 0.47 - 6.0, -2.0, 12.0, 12.0],
+        &[Bob { by: (10.0, 0.0), seconds: 6.0, phase }], |c| {
+            c.disc((6.0, 6.0), 4.5, solid(A));
+            c.halo(A, 2.0, 0.75);
+        });
+}

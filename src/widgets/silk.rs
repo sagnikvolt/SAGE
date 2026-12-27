@@ -1,5 +1,5 @@
 //! Silk: a sewn label, its letters stitched with shining thread.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.50, 0.34), (0.424, 0.615), (0.633, 0.615)] };
 
@@ -127,4 +127,24 @@ fn row(c: &mut Canvas, paint: Paint) {
         c.line((x - 5.0, 112.0), (x + 5.0, 124.0), 3.4, paint);
         c.line((x + 5.0, 112.0), (x - 5.0, 124.0), 3.4, paint);
     }
+}
+
+pub const SKIN: Skin = Skin {
+    ink: CREAM, soft: 0xD9B9BE, accent: GOLD, on_accent: 0x2A1B3E, edge: (0x080718, 0.0),
+    title: font(w!("Georgia"), 20.0, 700), body: font(w!("Georgia"), 20.0, 400), number: font(w!("Georgia"), 60.0, 700),
+    ground: |c, [x, y, w, h], _| label(c, x, y, w, h), mark, life: skin::no_life, calm: (0.82, 0.34),
+};
+
+/// A button to sew on, or one that is.
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if r < 7.0 || !full {
+        return skin::round_mark(c, at, r, full, k);
+    }
+    c.disc(at, r, Paint { top: 0xFFE4C4, bottom: 0xE9A97C, alpha: 1.0 });
+    c.arc_only(at, r * 0.74, 1.0, faded(0x5A2C3A, 0.5));
+    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        c.disc((at.0 + dx * r * 0.24, at.1 + dy * r * 0.24), r * 0.13, solid(0x4A2438));
+    }
+    c.line((at.0 - r * 0.24, at.1 - r * 0.24), (at.0 + r * 0.24, at.1 + r * 0.24), 1.6, solid(ROSE));
+    c.line((at.0 + r * 0.24, at.1 - r * 0.24), (at.0 - r * 0.24, at.1 + r * 0.24), 1.6, solid(ROSE));
 }

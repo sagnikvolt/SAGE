@@ -1,5 +1,5 @@
 //! Snowfall: a pane of frosted glass on which snow settles during the hour.
-use super::prelude::*;
+use super::{prelude::*, skin};
 
 pub const FACE: Face = Face { clock, usage, battery, places: [(0.50, 0.185), (0.20, 0.20), (0.79, 0.20)] };
 
@@ -152,4 +152,25 @@ fn battery(s: &mut Stage, i: &Info) {
         c.text(i.power(), &font(w!("Segoe UI Semibold"), 21.0, 600), 90.0, 30.0, solid(SNOW));
         c.halo(NIGHT, 8.0, 1.0);
     });
+}
+
+pub const SKIN: Skin = Skin {
+    ink: SNOW, soft: 0xC6D2F7, accent: WARM, on_accent: 0x33284A, edge: (NIGHT, 0.55),
+    title: font(w!("Segoe UI Semibold"), 20.0, 600), body: font(w!("Segoe UI"), 20.0, 400), number: font(w!("Segoe UI Semilight"), 60.0, 350),
+    ground: frozen, mark: skin::round_mark, life, calm: (0.16, 0.50),
+};
+
+/// Frosted glass that it has snowed on.
+fn frozen(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    glass(c, x, y, w, h);
+    let mut snow = c.another();
+    cap(&mut snow, x + 2.0, y + 4.0, w - 4.0, 7.0, w * 0.01);
+    c.lay(&snow);
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    for (n, (x, r, seconds)) in [(w - 9.0, 7.0, 13.0), (-9.0, 5.5, 17.0)].into_iter().enumerate() {
+        let run = [Travel { by: (-5.0 + n as f32 * 10.0, h - 30.0), seconds, phase: n as f32 * 0.43 }];
+        s.layer(&format!("flake{n}"), (), [x, 10.0, 2.0 * r + 6.0, 2.0 * r + 6.0], &run, |c| flake(c, r));
+    }
 }

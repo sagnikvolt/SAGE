@@ -119,3 +119,37 @@ fn battery(s: &mut Stage, i: &Info) {
         c.halo(DEEP, 8.0, 0.9);
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: INK, soft: 0xB9BBE6, accent: STAR, on_accent: 0x1A1530, edge: (DEEP, 0.5),
+    title: font(w!("Segoe UI Semibold"), 20.0, 600), body: font(w!("Segoe UI"), 20.0, 400), number: font(w!("Segoe UI Light"), 60.0, 300),
+    ground, mark, life, calm: (0.16, 0.78),
+};
+
+/// Deep space behind a fine orbit, with a few stars.
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y, w, h, 28.0, Paint { top: 0x171337, bottom: 0x090718, alpha: 0.80 });
+    c.frame(x, y, w, h, 28.0, 1.4, Paint { top: BLUE, bottom: STAR, alpha: 0.50 });
+    for n in 0..14 {
+        let (u, v) = ((n as f32 * 0.6180).fract(), (n as f32 * 0.7549 + 0.13).fract());
+        c.disc((x + 14.0 + u * (w - 28.0), y + 10.0 + v * (h - 20.0)), 0.7 + (n % 3) as f32 * 0.3, faded(INK, 0.30));
+    }
+    c.halo(DEEP, 16.0, 0.7);
+}
+
+/// A star that shines, or a place for one.
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        c.shape(Paint { top: 0xFFFFFF, bottom: STAR, alpha: 1.0 }, |x, y| spark(x - at.0, y - at.1, r * 1.25));
+        c.haze(STAR, |x, y| 0.35 * (1.0 - (x - at.0).hypot(y - at.1) / (r * 1.5)).max(0.0).powi(2));
+    } else {
+        c.arc_only(at, r - 1.5, 1.4, faded(k.ink, 0.45));
+        c.disc(at, 1.4, faded(k.ink, 0.6));
+    }
+}
+
+fn life(s: &mut Stage, w: f32, _: f32) {
+    // A small planet with its moon sits on the orbit
+    s.layer("planet", (), [w * 0.62 - 20.0, -20.0, 40.0, 40.0], &[], |c| planet(c, 20.0, 20.0, 10.0, 0xFFC48A, 0x6A2F4A));
+    s.layer("satellite", (), [w * 0.62 - 30.0, -30.0, 60.0, 60.0], &[Spin { pivot: (30.0, 30.0), seconds: 17.0 }], |c| planet(c, 50.0, 30.0, 3.4, 0xDDE2FF, 0x3A4078));
+}

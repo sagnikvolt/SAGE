@@ -107,3 +107,60 @@ fn battery(s: &mut Stage, i: &Info) {
         label(c, &value, 57.0, 67.0, 43.0, 104.0, if low {LOW} else {PAPER});
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: PAPER, soft: 0xD1CFFF, accent: B, on_accent: INK, edge: (INK, 0.0),
+    title: font(w!("Bahnschrift"), 20.0, 600),
+    body: font(w!("Segoe UI"), 20.0, 400),
+    number: font(w!("Bahnschrift"), 60.0, 600),
+    ground, mark, life, calm: (0.87, 0.38),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y + 4.0, w, h, 24.0, solid(INK));
+    c.plate(x, y, w, h, 24.0, Paint { top: 0x353175, bottom: 0x181445, alpha: 1.0 });
+    c.frame(x, y, w, h, 24.0, 3.0, solid(EDGE));
+    c.frame(x + 7.0, y + 7.0, w - 14.0, h - 14.0, 18.0, 1.5, faded(EDGE, 0.65));
+    for (n, color) in [A, C, B].into_iter().enumerate() {
+        c.disc((x + 27.0 + n as f32 * 10.0, y + 7.0), 2.8, solid(color));
+    }
+    // A band of stardust follows the lower orbit.
+    for n in 0..46 {
+        let t = (n as f32 * 0.618 + h * 0.013).fract();
+        let u = x + 24.0 + t * (w - 48.0);
+        let v = y + h - 7.0 - (n as f32 * 1.6).sin() * 4.0;
+        let color = [PAPER, B, C, A][n % 4];
+        if n % 11 == 0 {
+            c.line((u - 4.0, v), (u + 4.0, v), 1.3, solid(color));
+            c.line((u, v - 4.0), (u, v + 4.0), 1.3, solid(color));
+        } else {
+            c.disc((u, v), 0.9, faded(color, 0.8));
+        }
+    }
+    c.haze(0x965BFF, |u, v| {
+        let d = (u - x - w * 0.49).hypot((v - y) * 1.7);
+        0.4 * (1.0 - d / 76.0).max(0.0).powi(2)
+    });
+    c.halo(INK, 9.0, 0.55);
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    c.disc(at, r, solid(A));
+    c.disc(at, r - 1.8, solid(if full { k.accent } else { INK }));
+    if full && r > 7.0 {
+        super::skin::tick(c, at, r, k.on_accent);
+    }
+}
+
+fn life(s: &mut Stage, w: f32, _: f32) {
+    // A tiny moon travels around a ringed planet.
+    let x = w * 0.49;
+    s.layer("planet", (), [x - 21.0, -14.0, 42.0, 34.0], &[], |c| {
+        c.disc((21.0, 17.0), 13.0, solid(INK));
+        c.disc((21.0, 17.0), 11.0, Paint { top: C, bottom: B, alpha: 1.0 });
+        c.line((2.0, 22.0), (40.0, 12.0), 3.0, solid(A));
+    });
+    s.layer("satellite", (), [x - 22.0, -19.0, 44.0, 44.0], &[Spin { pivot: (22.0, 22.0), seconds: 24.0 }], |c| {
+        c.disc((22.0 + 16.0 * w.sin(), 22.0 + 16.0 * w.cos()), 3.1, solid(PAPER));
+    });
+}

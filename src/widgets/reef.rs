@@ -107,3 +107,58 @@ fn battery(s: &mut Stage, i: &Info) {
         label(c, &value, 57.0, 67.0, 43.0, 104.0, if low {LOW} else {PAPER});
     });
 }
+
+pub const SKIN: Skin = Skin {
+    ink: PAPER, soft: 0xB5E6F4, accent: A, on_accent: INK, edge: (INK, 0.0),
+    title: font(w!("Bahnschrift"), 20.0, 600),
+    body: font(w!("Segoe UI"), 20.0, 400),
+    number: font(w!("Bahnschrift"), 60.0, 600),
+    ground, mark, life, calm: (0.45, 0.8),
+};
+
+fn ground(c: &mut Canvas, [x, y, w, h]: [f32; 4], _: &Skin) {
+    c.plate(x, y + 4.0, w, h, 29.0, solid(INK));
+    c.plate(x, y, w, h, 29.0, Paint { top: 0x0C526B, bottom: 0x07253E, alpha: 1.0 });
+    c.frame(x, y, w, h, 29.0, 3.0, solid(EDGE));
+    c.frame(x + 7.0, y + 7.0, w - 14.0, h - 14.0, 23.0, 1.5, faded(PAPER, 0.55));
+    // Refraction across the glass, with branching coral on the rim.
+    c.haze(A, |u, v| {
+        let depth = (v - y) / h;
+        let ray = ((u + v * 0.56) * 0.068 + h).sin().max(0.0);
+        if depth < 0.0 || depth > 1.0 || u < x + 12.0 || u > x + w - 12.0 {
+            return 0.0;
+        }
+        0.13 * ray.powi(5) * (1.0 - depth).powi(3)
+    });
+    for n in 0..7 {
+        let u = x + 26.0 + (w - 52.0) * n as f32 / 6.0;
+        let v = y + h - 1.0;
+        let tip = v - 8.0 - 5.0 * (u * 0.17).sin();
+        let hue = [A, B, C][n % 3];
+        c.line((u, v), (u, tip), 2.5, solid(hue));
+        for dx in [-5.0, 5.0] {
+            c.line((u, v - 2.0), (u + dx, v - 5.0), 2.0, solid(hue));
+            c.line((u + dx, v - 5.0), (u + dx, v - 8.0), 2.0, solid(hue));
+        }
+    }
+    c.halo(INK, 10.0, 0.62);
+}
+
+fn mark(c: &mut Canvas, at: (f32, f32), r: f32, full: bool, k: &Skin) {
+    if full {
+        super::skin::round_mark(c, at, r, true, k);
+    } else {
+        bubble(c, at, r - 1.0, B);
+    }
+}
+
+fn life(s: &mut Stage, w: f32, h: f32) {
+    // Offset the motion so nearby cards do not move in lockstep.
+    let phase = (h * 0.013 + w * 0.019).fract();
+    for n in 0..2 {
+        let drift = Travel { by: (3.0, -h * 0.72), seconds: 10.0, phase: (phase + n as f32 * 0.48).fract() };
+        s.layer(&format!("pearl{n}"), (), [-12.0, h * 0.83, 22.0, 22.0], &[drift], |c| {
+            bubble(c, (11.0, 11.0), 8.0 - n as f32 * 3.0, B);
+        });
+    }
+}
