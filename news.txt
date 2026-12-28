@@ -1,7 +1,7 @@
-0.2.2 | 0.3.0
+0.2.2 | 0.3.1
 🖼️ | Wallpapers | ⚠️ 45 | ✅ 100, with the best looking first
 🍃 | Movement | ⚠️ Many pictures only swayed | ✅ Leaves, animals and people move in over 35 of them
 🐈 | Little stories | ❌ Not there | ✅ An owl wakes up, a kitten plays, swans swim by
 🧊 | Wallpaper stuck | ⚠️ Could stand still for hours | ✅ Fixed
 🔄 | Reset button | ❌ Not there | ✅ In Settings, your notes stay
-📦 | Download | ✅ 5 MB | ⚠️ 52 MB, for the new paintings
+📦 | Download | ⚠️ 5 MB, with 45 wallpapers | ✅ 10 MB, and the rest with one click

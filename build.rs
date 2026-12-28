@@ -68,7 +68,8 @@ fn main() {
     for i in 0..26 {
         compile(&petal, &out, &format!("petal{i}"), "ps_4_0");
     }
-    more(&out);
+    let away = away(&out);
+    more(&out, &away);
     let interface = fs::read("src/interface.hlsl").unwrap();
     for entry in ["panel", "soften", "mist", "ambient", "emblem"] {
         compile(&interface, &out, entry, "ps_4_0");
@@ -86,9 +87,40 @@ fn main() {
     });
 }
 
+/// The public program does not hold every painting: `src/paintings.txt` lists the others, and `src/small` has a small copy
+/// of each. See src/paintings.rs. Returns their places, such as "more/102".
+fn away(out: &str) -> Vec<String> {
+    println!("cargo:rerun-if-changed=src/paintings.txt");
+    println!("cargo:rerun-if-changed=src/small");
+    let (mut places, mut list, mut commit) = (Vec::new(), String::new(), String::new());
+    if env::var_os("CARGO_FEATURE_SHARE").is_some() {
+        let text = fs::read_to_string("src/paintings.txt").unwrap();
+        let mut lines = text.lines();
+        commit = lines.next().unwrap().trim().into();
+        for line in lines {
+            let [name, place, size, hash] = line.split('|').map(str::trim).collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let hash: Vec<_> = (0..32).map(|i| format!("0x{}", &hash[i * 2..i * 2 + 2])).collect();
+            list += &format!("({name:?}, {place:?}, {size}, [{}]),\n", hash.join(", "));
+            places.push(place.to_string());
+        }
+    }
+    fs::write(Path::new(out).join("away.rs"), format!("const COMMIT: &str = {commit:?};\npub const AWAY: &[(&str, &str, usize, [u8; 32])] = &[\n{list}];\n")).unwrap();
+    // The paintings of the first set are named in main.rs
+    println!("cargo:rerun-if-changed=src/petal");
+    for n in [3, 5, 7, 10, 11, 12, 13, 15] {
+        fs::copy(painting(&places, &format!("petal/{n}")), Path::new(out).join(format!("painting{n}.jpg"))).unwrap();
+    }
+    places
+}
+
+/// The file with a painting, or with the small copy of one that is downloaded.
+fn painting(away: &[String], place: &str) -> String {
+    if away.iter().any(|a| a == place) { format!("src/small/{}.jpg", place.replace('/', "-")) } else { format!("src/{place}.jpg") }
+}
+
 /// The wallpapers in `src/more`: one file each, `NNN.hlsl`, which begins with what the app has to know about it, and
 /// beside it the painting, if it has one. In the order of their numbers; new ones only at the end, as settings hold the place.
-fn more(out: &str) {
+fn more(out: &str, away: &[String]) {
     println!("cargo:rerun-if-changed=src/more");
     let kit = fs::read_to_string("src/more/kit.hlsl").unwrap();
     let mut files: Vec<_> = fs::read_dir("src/more").unwrap().map(|f| f.unwrap().path())
@@ -110,10 +142,11 @@ fn more(out: &str) {
                 move || compile(source.replace("SAGE_MAIN", &entry).as_bytes(), out, &entry, "ps_4_0")
             };
             std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(scope, code).unwrap();
-            let painting = file.with_extension("jpg");
+            let painting = painting(away, &format!("more/{stem}"));
+            let painting = Path::new(&painting);
             // From 300 on: a new painting for the older wallpaper of the same name, which keeps its place and its widgets.
             if stem.parse::<u32>().unwrap() >= 300 {
-                instead += &format!("({:?}, include_bytes!({:?}), include_bytes!({:?})),\n", get("name"), format!("{out}/{entry}.cso").replace('\\', "/"), absolute(&painting));
+                instead += &format!("({:?}, include_bytes!({:?}), include_bytes!({:?})),\n", get("name"), format!("{out}/{entry}.cso").replace('\\', "/"), absolute(painting));
                 continue;
             }
             let colour = get("colours").split_whitespace().map(|c| format!("0x{c}")).collect::<Vec<_>>().join(", ");
@@ -124,7 +157,7 @@ fn more(out: &str) {
                 get("dial"), get("widgets").parse::<f32>().unwrap(), get("stamp"),
             );
             if painting.exists() {
-                art += &format!("({i}, include_bytes!({:?})),\n", absolute(&painting));
+                art += &format!("({i}, include_bytes!({:?})),\n", absolute(painting));
             }
             dials += &format!("{},", 26 + i);
         }

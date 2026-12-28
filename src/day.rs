@@ -37,6 +37,9 @@ pub fn scene(slot: u32) -> usize {
     let part = &PARTS[part_of(slot)];
     let more = crate::MORE.iter().filter(|m| m.day.contains(&part.name)).map(|m| &m.name);
     let fits: Vec<usize> = part.scenes.iter().chain(more).filter_map(|n| SCENES.iter().position(|s| s.0 == *n)).collect();
+    // Only those whose painting is there; all of them if that is none
+    let there: Vec<usize> = fits.iter().copied().filter(|&s| crate::paintings::here(s)).collect();
+    let fits = if there.is_empty() { fits } else { there };
     fits[slot as usize / PARTS.len() % fits.len()]
 }
 
@@ -52,6 +55,7 @@ impl Settings {
         if !self.auto || self.auto_slot == slot {
             return false;
         }
+        crate::paintings::refresh();
         (self.auto_slot, self.scene) = (slot, scene(slot));
         true
     }

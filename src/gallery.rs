@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 mod film;
 mod dock;
 mod frame;
+mod getting;
 mod hand;
 mod icons;
 mod motion;
@@ -36,6 +37,8 @@ mod panel;
 mod shelf;
 mod updates;
 mod write;
+#[cfg(test)]
+pub use shelf::best;
 use motion::{blend, key, light, mix, settle, Motion, Spring};
 
 const THUMB: (u32, u32) = (400, 225);
@@ -345,13 +348,15 @@ struct Fonts {
     write: IDWriteFactory,
     large: IDWriteTextFormat,
     digits: IDWriteTextFormat,
+    /// In the middle of the page about updates: large, the same in a small window, and the line below.
+    headline: [IDWriteTextFormat; 2],
+    line: IDWriteTextFormat,
     /// Takes as many lines as it needs.
     area: IDWriteTextFormat,
     right_small: IDWriteTextFormat,
     centered_small: IDWriteTextFormat,
     mark: IDWriteTextFormat,
     drop: IDWriteTextFormat,
-    title: IDWriteTextFormat,
     quote: IDWriteTextFormat,
     cell: IDWriteTextFormat,
     cell_strong: IDWriteTextFormat,
@@ -460,6 +465,7 @@ struct App {
     trying: Option<(usize, f32)>,
 
     news: News,
+    getting: getting::Getting,
     engine: Option<HWND>,
     settings: Settings,
     running: bool,
@@ -575,6 +581,7 @@ impl App {
                 strip_find: true,
                 trying: None,
                 news: News { known: update::Known::load(), looking: None, since: 9.0, said: Default::default(), table: None, seen: 0.0, open: false, signs: Vec::new(), painter: None, waiting: Vec::new() },
+                getting: Default::default(),
                 engine: None,
                 settings,
                 running: false,
@@ -660,6 +667,9 @@ impl App {
         (self.roll, self.roll_to, self.roll_area) = (Spring::default(), 0.0, None);
         (self.news.seen, self.news.open) = (0.0, false);
         self.tab = tab;
+        if tab == Tab::Updates {
+            self.lay_out();
+        }
         self.scroll_to = 0.0;
         (self.strip_find, self.trying) = (true, None);
         self.cards = [Card::default(); CARDS];
@@ -1007,6 +1017,10 @@ impl App {
             self.strip_to = (self.strip_to + by).clamp(0.0, self.strip_most);
             return self.touched();
         }
+        if self.tab == Tab::Updates && !self.news.open {
+            self.leaf(by / 100.0);
+            return self.touched();
+        }
         self.scroll_to = (self.scroll_to + by).clamp(0.0, self.max_scroll);
         self.touched();
     }
@@ -1057,18 +1071,18 @@ impl Fonts {
             let area = format(words, 13.5, DWRITE_FONT_WEIGHT_NORMAL, left)?;
             area.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
             area.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
-            let title = format(large, 34.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?;
-            title.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
             let quote = format(large, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?;
             quote.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
             let cell = format(words, 13.0, DWRITE_FONT_WEIGHT_NORMAL, left)?;
             let cell_strong = format(words, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?;
-            for f in [&title, &quote, &cell, &cell_strong] {
+            for f in [&quote, &cell, &cell_strong] {
                 f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
             }
             Ok(Fonts {
-                title, quote, cell, cell_strong,
+                quote, cell, cell_strong,
                 large: format(large, 27.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, left)?,
+                headline: [format(large, 36.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?, format(large, 27.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?],
+                line: format(words, 15.0, DWRITE_FONT_WEIGHT_NORMAL, middle)?,
                 digits: format(large, 40.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, middle)?,
                 area,
                 right_small: format(words, 12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING)?,

@@ -7,6 +7,7 @@ mod desk;
 mod gallery;
 mod gfx;
 mod name;
+mod paintings;
 mod shell;
 mod store;
 mod update;
@@ -158,14 +159,14 @@ const FIRST_ART: [&[u8]; PRIVATE_ART + 8] = [
     include_bytes!("../art/forest.png"),
     #[cfg(extras)]
     include_bytes!("../art/itachi.png"),
-    include_bytes!("petal/3.jpg"),
-    include_bytes!("petal/5.jpg"),
-    include_bytes!("petal/7.jpg"),
-    include_bytes!("petal/10.jpg"),
-    include_bytes!("petal/11.jpg"),
-    include_bytes!("petal/12.jpg"),
-    include_bytes!("petal/13.jpg"),
-    include_bytes!("petal/15.jpg"),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting3.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting5.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting7.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting10.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting11.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting12.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting13.jpg")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/painting15.jpg")),
 ];
 // Gallery positions are stable across upgrades, even for nonadjacent paintings.
 const FIRST_ART_SCENES: [usize; FIRST_ART.len()] = [
@@ -629,6 +630,7 @@ fn run() -> Result<()> {
         let mut last_error = 0;
         let mut redraw = false;
         let mut watch = update::Watch::new();
+        let mut need = paintings::Need::default();
         let mut pressed: Option<POINT> = None;
         let mut noticed = false;
         let mut gallery = false;
@@ -675,6 +677,7 @@ fn run() -> Result<()> {
                     settings.save();
                     redraw = true;
                 }
+                redraw |= need.step(settings.updates, settings.scene);
                 if watch.step(settings.updates, control) {
                     noticed = false;
                 }
@@ -803,6 +806,7 @@ fn main() {
     // The installer runs these before it replaces or removes the program.
     match std::env::args().nth(1).as_deref() {
         Some(update::LOOK) => return update::look_here(),
+        Some(paintings::GET) => std::process::exit(paintings::get_here(std::env::args().skip(2))),
         Some("--quit") => return shell::close_running(),
         Some("--uninstall") => {
             shell::close_running();
@@ -810,10 +814,12 @@ fn main() {
             for file in ["ini", "log", "update", "news", "desk", "desk.new"] {
                 let _ = fs::remove_file(data_file(file));
             }
+            paintings::forget();
             return;
         }
         _ => {}
     }
+    paintings::refresh();
     // Opened normally this is the gallery; the gallery starts the wallpaper as a second process.
     let background = std::env::args().any(|a| a == shell::BACKGROUND) || store::started_at_sign_in();
     if let Err(e) = if background { run() } else { gallery::run() } {

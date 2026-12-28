@@ -1,9 +1,10 @@
 //! Is there a newer SAGE? Once a day, and when the user asks, a short-lived copy of this program looks up the number
 //! of the newest release on GitHub and writes it down, with the short list of what is new in it. No program is
-//! downloaded or installed, and nothing about the user or the PC is sent. The Microsoft Store updates its own copy, so that one never asks.
+//! downloaded or installed, and nothing about the user or the PC is sent. `paintings` gets pictures in the same way. The Microsoft Store updates its own copy, so that one never asks.
 use crate::{data_file, shell, store};
 use std::fs;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::*;
@@ -21,6 +22,7 @@ const STORE: PCWSTR = w!("ms-windows-store://pdp/?ProductId=9NRFV1GZC93R");
 
 /// Where the list of news of every version lies.
 const FILES: PCWSTR = w!("raw.githubusercontent.com");
+const SITE: PCWSTR = w!("sage.sagniknath.in");
 /// Of this version, built in.
 const OWN_NEWS: &str = include_str!("../news.txt");
 const MOST_NEWS: usize = 8 * 1024;
@@ -174,13 +176,33 @@ pub fn look() -> Option<Child> {
     Command::new(exe).arg(LOOK).spawn().ok()
 }
 
-/// What that process does.
-pub fn look_here() {
+/// Windows shows a waiting pointer until a new program takes its first message.
+pub fn no_waiting() {
     unsafe {
-        // Windows shows a waiting pointer until a new program takes its first message
         PostQuitMessage(0);
         let _ = GetMessageW(&mut MSG::default(), None, 0, 0);
     }
+}
+
+/// A file of at most this size, from SAGE's own page or from the source, both on GitHub's servers. Some providers do not
+/// reach every address of the second; the one that worked last is asked first.
+pub fn fetch_either(page: &str, source: &str, most: usize) -> Option<Vec<u8>> {
+    static PAGE_FIRST: AtomicBool = AtomicBool::new(true);
+    let from = |on_page: bool| {
+        let path = HSTRING::from(if on_page { page } else { source });
+        let found = fetch(if on_page { SITE } else { FILES }, PCWSTR(path.as_ptr()), most).ok();
+        if found.is_some() {
+            PAGE_FIRST.store(on_page, Relaxed);
+        }
+        found
+    };
+    let first = PAGE_FIRST.load(Relaxed);
+    from(first).or_else(|| from(!first))
+}
+
+/// What that process does.
+pub fn look_here() {
+    no_waiting();
     if !own_way() {
         return;
     }
@@ -190,9 +212,9 @@ pub fn look_here() {
     known.latest = found.or(known.latest);
     if let Some(v) = known.newer().filter(|&v| table(Some(v)).is_none()) {
         // Only numbers go into the address, and only what can be read as such a list is kept
-        let path = HSTRING::from(format!("/sagnikvolt/SAGE/v{}/news.txt", name(v)));
-        let text = fetch(FILES, PCWSTR(path.as_ptr())).ok().and_then(|bytes| String::from_utf8(bytes).ok());
-        if let Some(text) = text.filter(|t| Table::read(t).is_some_and(|t| t.new == name(v))) {
+        let v = name(v);
+        let text = fetch_either(&format!("/news/{v}.txt"), &format!("/sagnikvolt/SAGE/v{v}/news.txt"), MOST_NEWS).and_then(|bytes| String::from_utf8(bytes).ok());
+        if let Some(text) = text.filter(|t| Table::read(t).is_some_and(|t| t.new == v)) {
             let _ = fs::write(data_file("news"), text);
         }
     }
@@ -219,7 +241,7 @@ impl Drop for Handle {
 fn request<T>(host: PCWSTR, path: PCWSTR, how: PCWSTR, take: impl FnOnce(&Handle) -> Result<T>) -> Result<T> {
     unsafe {
         let session = Handle::new(WinHttpOpen(w!("SAGE"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(session.0, 8000, 8000, 8000, 8000)?;
+        WinHttpSetTimeouts(session.0, 8000, 4000, 8000, 8000)?;
         let server = Handle::new(WinHttpConnect(session.0, host, INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let request = Handle::new(WinHttpOpenRequest(
             server.0, how, path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE,
@@ -232,21 +254,21 @@ fn request<T>(host: PCWSTR, path: PCWSTR, how: PCWSTR, take: impl FnOnce(&Handle
     }
 }
 
-/// A small file. Longer ones are refused.
-fn fetch(host: PCWSTR, path: PCWSTR) -> Result<Vec<u8>> {
+/// A file of at most this size. Longer ones are refused.
+fn fetch(host: PCWSTR, path: PCWSTR, most: usize) -> Result<Vec<u8>> {
     request(host, path, w!("GET"), |request| unsafe {
         let (mut status, mut size) = (0u32, 4);
         let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
         WinHttpQueryHeaders(request.0, what, None, Some((&mut status as *mut u32).cast()), &mut size, std::ptr::null_mut())?;
         let mut all = Vec::new();
         while status == 200 {
-            let (mut part, mut read) = ([0u8; 2048], 0);
+            let (mut part, mut read) = ([0u8; 16 * 1024], 0);
             WinHttpReadData(request.0, part.as_mut_ptr().cast(), part.len() as u32, &mut read)?;
             all.extend_from_slice(&part[..read as usize]);
             if read == 0 && !all.is_empty() {
                 return Ok(all);
             }
-            if read == 0 || all.len() > MOST_NEWS {
+            if read == 0 || all.len() > most {
                 break;
             }
         }
@@ -382,10 +404,10 @@ mod tests {
         let address = ask(HOST, PATH).unwrap();
         println!("{address} -> {:?}", release(&address));
         assert!(release(&address).is_some());
-        let file = fetch(FILES, w!("/sagnikvolt/SAGE/v0.1.1/LICENSE")).unwrap();
+        let file = fetch(FILES, w!("/sagnikvolt/SAGE/v0.1.1/LICENSE"), MOST_NEWS).unwrap();
         println!("{} bytes", file.len());
-        assert!(fetch(FILES, w!("/sagnikvolt/SAGE/v0.1.1/nothing-here.txt")).is_err());
-        assert!(fetch(FILES, w!("/sagnikvolt/SAGE/v0.1.1/src/scenes.hlsl")).is_err()); // too long
+        assert!(fetch(FILES, w!("/sagnikvolt/SAGE/v0.1.1/nothing-here.txt"), MOST_NEWS).is_err());
+        assert!(fetch(FILES, w!("/sagnikvolt/SAGE/v0.1.1/src/scenes.hlsl"), MOST_NEWS).is_err()); // too long
         assert!(ask(w!("sage.invalid"), PATH).is_err());
         assert!(ask(w!("expired.badssl.com"), w!("/")).is_err());
     }

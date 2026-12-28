@@ -13,19 +13,8 @@ impl App {
         self.news.known.newer().filter(|_| update::own_way())
     }
 
-    fn high_of(&self, words: &str, format: &IDWriteTextFormat, wide: f32) -> f32 {
-        let words: Vec<u16> = words.encode_utf16().collect();
-        let mut size = DWRITE_TEXT_METRICS::default();
-        unsafe {
-            if let Ok(l) = self.fonts.write.CreateTextLayout(&words, format, wide, 1e4) {
-                let _ = l.GetMetrics(&mut size);
-            }
-        }
-        size.height
-    }
-
-    /// Where the user stands and what to do, beside the table.
-    pub(super) fn update_page(&mut self, width: f32, bottom: f32, there: f32) {
+    /// A fan of living pictures, and below it what matters now: a new version, wallpapers to be had, or that all is well.
+    pub(super) fn update_page(&mut self, width: f32, bottom: f32, unit: f32, there: f32) {
         // A search takes a moment even if the answer is there at once: it should be seen to happen
         if let Some(child) = &mut self.news.looking {
             if !matches!(child.try_wait(), Ok(None)) && self.news.since > 0.7 {
@@ -45,25 +34,34 @@ impl App {
             self.news.table = Some((new, update::table(new)));
         }
         let table = self.news.table.as_ref().and_then(|t| t.1.clone());
-        let narrow = width < 860.0;
         let inner = width - 2.0 * PAD;
-        let wide = if narrow { inner } else { (inner * 0.62).min(780.0) };
         let open = self.motion.ease(key("table", 0), self.news.open as u8 as f32, 10.0);
-        let y = bottom - 14.0;
+        let small = bottom - TOP < 440.0;
+        let middle = width / 2.0;
+
+        // The table takes the place of everything else
         if let Some(table) = &table {
-            let floor = if narrow { y - 62.0 } else { y + 4.0 };
+            let floor = bottom - 58.0;
             let high = (HEAD + table.rows.len() as f32 * ROW + 6.0).min(floor - TOP - 8.0);
             let top = (TOP + 8.0 + floor - high) / 2.0;
-            self.table(table, rect(width - PAD - wide, top + (1.0 - open) * 16.0, wide, high), there * open);
+            let wide = inner.min(820.0);
+            self.table(table, rect(middle - wide / 2.0, top + (1.0 - open) * 26.0, wide, high), there * open);
         }
+        let shut = there * (1.0 - open * 1.6).max(0.0);
 
         let own = update::name(update::own());
-        let (title, about) = if !update::own_way() {
+        let store = !update::own_way();
+        let pictures = self.about_getting();
+        // The pictures come first, unless a new version waits; while they come, nothing else matters
+        let version_first = pictures.is_none() || (new.is_some() && !self.is_getting());
+        let (title, about) = if !version_first {
+            pictures.clone().unwrap()
+        } else if store {
             ("Always up to date".to_string(), "The Microsoft Store brings you new versions by itself.".to_string())
         } else if looking {
             ("Checking".to_string(), "This takes a moment.".to_string())
         } else if let Some(v) = new {
-            (format!("SAGE {} is ready", update::name(v)), "Download it and open the file. Your wallpaper and settings stay as they are.".to_string())
+            (format!("SAGE {} is ready", update::name(v)), "Download it and open the file. Your wallpaper and settings stay.".to_string())
         } else if known.tried == 0 {
             ("Is there a new version?".to_string(), "Click the button to find out.".to_string())
         } else if !known.worked {
@@ -72,65 +70,98 @@ impl App {
             ("You have the newest SAGE".to_string(), format!("Checked {}.", known.when()))
         };
 
+        // From the bottom up: a quiet line, the button, the words, and the fan in the rest
+        let foot = bottom - if small { 38.0 } else { 46.0 };
+        let button = foot - if small { 32.0 } else { 44.0 };
+        let about_top = button - 24.0 - if small { 34.0 } else { 44.0 };
+        let title_top = about_top - if small { 38.0 } else { 50.0 };
+        let fan = D2D_RECT_F { left: PAD, right: width - PAD, top: if small { 16.0 } else { TOP + 10.0 }, bottom: title_top - if small { 10.0 } else { 26.0 } };
+        self.fan(D2D_RECT_F { top: fan.top - 30.0 * open, bottom: fan.bottom - 30.0 * open, ..fan }, unit, shut);
+
         // New words come up softly
         if self.news.said.0 != title {
             self.news.said = (title.clone(), 0.0);
         }
         self.news.said.1 += self.motion.dt;
-        let first = if self.motion.still { 1.0 } else { settle(self.news.said.1 / 0.45) };
-        self.motion.moving |= first < 1.0;
-        let words = there * if narrow { 1.0 - open } else { 1.0 };
-        let room = if narrow { inner } else { inner - wide - 28.0 };
-        let about_top = y - 72.0 - self.high_of(&about, &self.fonts.area, room);
-        let title_top = about_top - 8.0 - self.high_of(&title, &self.fonts.title, room);
-        let rise = (1.0 - first) * 10.0;
-        self.veil = words;
-        if narrow {
-            // The words reach over the bright side of the picture
-            self.fill(rect(PAD - 14.0, title_top - 44.0, inner + 28.0, y - title_top + 50.0), 16.0, PANEL, 0.62);
-        }
-        let lit = self.motion.ease(key("news", 0), (new.is_some() || looking) as u8 as f32, 9.0);
-        let beat = if looking && !self.motion.still { 0.65 + 0.35 * (self.news.since * 9.0).cos() } else { 1.0 };
-        self.fill(rect(PAD + 1.0, title_top - 21.5, 7.0, 7.0), 3.5, blend(MUTED, self.accent, lit), beat);
-        self.text(&format!("You have version {own}"), &self.fonts.label, rect(PAD + 17.0, title_top - 29.0, 320.0, 22.0), TEXT);
-        self.veil = words * first;
-        self.text(&title, &self.fonts.title, rect(PAD - 1.0, title_top + rise, room, 200.0), TEXT);
-        self.text(&about, &self.fonts.area, rect(PAD, about_top + rise, room, 80.0), TEXT);
-        self.veil = there;
+        let come = |wait: f32| if self.motion.still { 1.0 } else { settle((self.news.said.1 - wait).max(0.0) / 0.55) };
+        let (first, second) = (come(0.0), come(0.09));
+        self.motion.moving |= second < 1.0;
+        self.veil = shut * first;
+        self.text(&title, &self.fonts.headline[small as usize], rect(PAD, title_top + (1.0 - first) * 14.0, inner, 48.0 - if small { 10.0 } else { 0.0 }), TEXT);
+        self.veil = shut * second;
+        self.text(&about, &self.fonts.line, rect(PAD, about_top + (1.0 - second) * 14.0, inner, 24.0), blend(MUTED, TEXT, 0.6));
+        self.veil = shut;
         if there < 0.5 {
             self.veil = 1.0;
             return; // the buttons are not there to be clicked
         }
-        let mut x = PAD;
-        let mut next = |w: f32| {
-            x += w + 10.0;
-            rect(x - w - 10.0, y - 54.0, w, 36.0)
-        };
-        if self.news.open && narrow && table.is_some() {
-            if self.button(next(90.0), "Back", "", false) {
+        if self.news.open || shut < 0.4 {
+            self.veil = there * open;
+            if self.news.open && self.link((middle - self.wide_of("Back", &self.fonts.label) / 2.0, bottom - 42.0), "Back") {
                 self.news.open = false;
             }
+            self.veil = 1.0;
+            return;
+        }
+        let at = (middle, button);
+        if !version_first {
+            self.button_for_getting(at);
+        } else if store {
+            if self.capsule(at, "Open the Store", icon::GET, None, true) {
+                update::get();
+            }
+        } else if new.is_some() && !looking {
+            if self.capsule(at, "Get the update", icon::GET, None, true) && !cfg!(test) {
+                update::get();
+            }
+        } else if self.capsule(at, if looking { "One moment" } else { "Check now" }, icon::AGAIN, None, !looking) && !looking {
+            self.look();
+        }
+
+        // The quiet line: what is not said above
+        const NEWS: &str = "What's new";
+        let said = if store {
+            format!("SAGE {own}")
+        } else if version_first {
+            format!("You have version {own}")
+        } else if looking {
+            format!("SAGE {own}, checking")
+        } else if known.worked && known.tried != 0 {
+            format!("SAGE {own}, the newest one")
         } else {
-            if !update::own_way() {
-                if self.button(next(156.0), "Open the Store", icon::GET, true) {
-                    update::get();
-                }
-            } else if new.is_some() && !looking {
-                if self.button(next(148.0), "Get the update", icon::GET, true) && !cfg!(test) {
-                    update::get();
-                }
-                if self.button(next(122.0), "Check again", icon::AGAIN, false) {
+            format!("SAGE {own}")
+        };
+        let other = if version_first {
+            pictures.as_ref().map(|_| "More wallpapers")
+        } else if !store && !looking {
+            Some("Check for updates")
+        } else {
+            None
+        };
+        const GAP: f32 = 26.0;
+        let wide = |app: &App, s: &str| app.wide_of(s, &app.fonts.label);
+        let total = wide(self, &said) + GAP + wide(self, NEWS) + other.map_or(0.0, |o| wide(self, o) + GAP);
+        let mut x = middle - total / 2.0;
+        let line = foot + if small { 4.0 } else { 8.0 };
+        self.text(&said, &self.fonts.label, rect(x, line, wide(self, &said) + 8.0, 28.0), MUTED);
+        x += wide(self, &said) + GAP;
+        if let Some(other) = other {
+            self.fill(rect(x - GAP / 2.0 - 1.5, line + 13.0, 3.0, 3.0), 1.5, MUTED, 0.7);
+            if self.link((x, line), other) {
+                if version_first {
+                    self.get_all();
+                } else {
                     self.look();
                 }
-            } else if self.button(next(128.0), "Check now", icon::AGAIN, !looking) && !looking {
-                self.look();
             }
-            if table.is_none() {
-                if self.button(next(112.0), "What's new", "", false) && !cfg!(test) {
-                    update::news();
-                }
-            } else if self.button(next(112.0), if self.news.open { "Hide" } else { "What's new" }, "", false) {
-                self.news.open = !self.news.open;
+            x += wide(self, other) + GAP;
+        }
+        self.fill(rect(x - GAP / 2.0 - 1.5, line + 13.0, 3.0, 3.0), 1.5, MUTED, 0.7);
+        if self.link((x, line), NEWS) {
+            if table.is_some() {
+                self.news.open = true;
+            } else if !cfg!(test) {
+                update::news();
             }
         }
         self.veil = 1.0;

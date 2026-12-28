@@ -42,6 +42,10 @@ static BEST: std::sync::LazyLock<Vec<usize>> = std::sync::LazyLock::new(|| {
     all.sort_by_key(|&scene| ORDER.iter().position(|&name| name == SCENES[scene].0).unwrap_or(ORDER.len()));
     all
 });
+#[cfg(test)]
+pub fn best() -> &'static [usize] {
+    &BEST
+}
 /// All wallpapers in the order in which they are needed: the one that is on, and then as they lie on the page.
 pub fn first(on: usize) -> Vec<usize> {
     std::iter::once(on).chain(BEST.iter().copied().filter(|&scene| scene != on)).collect()

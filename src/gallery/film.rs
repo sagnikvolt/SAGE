@@ -261,6 +261,7 @@ fn film() -> Result<()> {
                 let new = app.newer();
                 app.news.table = Some((new, update::table(None).map(|t| update::Table { old: t.new.clone(), new: update::name(new.unwrap()), ..t })));
             }
+            "getting" => app.example_getting(rest[0], rest.get(1).map_or(0, |n| n.parse().unwrap())),
             "off" => app.running = false,
             "paused" => app.settings.paused = true,
             "spot" => app.settings.spots[0][app.scene] = Some((5000, 5000)),

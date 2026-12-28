@@ -332,7 +332,8 @@ pub fn menu(hwnd: HWND, s: &Settings) -> u32 {
         item(m, ID_OPEN, "Open gallery", false);
         SetMenuDefaultItem(m, ID_OPEN, 0)?;
         AppendMenuW(m, MF_SEPARATOR, 0, None)?;
-        for (i, (name, _)) in SCENES.iter().enumerate() {
+        crate::paintings::refresh();
+        for (i, (name, _)) in SCENES.iter().enumerate().filter(|&(i, _)| i == s.scene || crate::paintings::here(i)) {
             item(m, ID_SCENE + i as u32, name, i == s.scene);
         }
         AppendMenuW(m, MF_SEPARATOR, 0, None)?;

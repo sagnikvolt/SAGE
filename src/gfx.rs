@@ -156,6 +156,11 @@ pub struct Panel {
     pub unit: f32,
     pub melt: f32,
     pub edge: f32,
+    /// Turned by this angle; without its colours; darker towards the foot, for words.
+    pub spin: f32,
+    pub grey: f32,
+    pub dusk: f32,
+    pub spare: f32,
 }
 
 /// See `widgets.hlsl`.
@@ -183,8 +188,9 @@ pub struct Gpu {
     pub context: ID3D11DeviceContext,
     vertex: ID3D11VertexShader,
     scenes: [OnceCell<Option<ID3D11PixelShader>>; SCENES.len()], // loaded when first drawn
-    artwork: RefCell<Vec<(usize, ID3D11ShaderResourceView)>>, // the last few that were drawn large
-    small: [OnceCell<ID3D11ShaderResourceView>; crate::ART.len()], // for small pictures
+    // Both also hold whether that was the painting itself, or the small copy of one that is not downloaded yet
+    artwork: RefCell<Vec<(usize, bool, ID3D11ShaderResourceView)>>, // the last few that were drawn large
+    small: [RefCell<Option<(bool, ID3D11ShaderResourceView)>>; crate::ART.len()], // for small pictures
     name: Option<ID3D11ShaderResourceView>,
     signature: Option<ID3D11ShaderResourceView>,
     apart: Option<ID3D11ShaderResourceView>,
@@ -289,7 +295,7 @@ fn mark_travellers(pixels: &mut [[u8; 4]], stride: usize) {
 type Art = (u32, u32, Vec<[u8; 4]>);
 
 /// Paintings that `prepare_scenes` decoded, for the window to pick up: it would stand still for as long as that takes.
-static DECODED: [Mutex<Option<(u32, u32, Vec<u8>)>>; crate::ART.len()] = [const { Mutex::new(None) }; crate::ART.len()];
+static DECODED: [Mutex<Option<(bool, u32, u32, Vec<u8>)>>; crate::ART.len()] = [const { Mutex::new(None) }; crate::ART.len()];
 
 /// Up to this width a wallpaper is drawn from a smaller, packed copy of its painting. With a hundred wallpapers the large
 /// ones would take half a gigabyte.
@@ -331,17 +337,31 @@ fn pack(art: &Art) -> (u32, u32, Vec<u8>) {
     (w, h, out)
 }
 
+/// A small copy, twice as large: `pack` then leaves all of it.
+fn doubled(art: Art) -> Art {
+    if art.0 > 1000 {
+        return art;
+    }
+    let (w, h) = (art.0 * 2, art.1 * 2);
+    (w, h, (0..w * h).map(|i| art.2[(i / w / 2 * art.0 + i % w / 2) as usize]).collect())
+}
+
 fn decode(index: usize) -> Result<Art> {
+    let downloaded = crate::paintings::read(crate::ART_SCENES[index]);
+    decode_file(index, downloaded.as_deref().unwrap_or(crate::ART[index]))
+}
+
+fn decode_file(index: usize, file: &[u8]) -> Result<Art> {
     // Embedded RGB8 files are decoded once on first use. Only the GPU copy persists.
     let invalid = |_| windows::core::Error::from(E_INVALIDARG);
-    if crate::ART[index].starts_with(&[0xFF, 0xD8]) {
-        let mut reader = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(crate::ART[index]));
+    if file.starts_with(&[0xFF, 0xD8]) {
+        let mut reader = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(file));
         let rgb = reader.decode().map_err(|_| E_INVALIDARG)?;
         let (width, height) = reader.dimensions().ok_or(E_INVALIDARG)?;
         if rgb.len() != width * height * 3 { return Err(E_INVALIDARG.into()); }
         return Ok((width as u32, height as u32, rgb.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect()));
     }
-    let mut reader = png::Decoder::new(std::io::Cursor::new(crate::ART[index]))
+    let mut reader = png::Decoder::new(std::io::Cursor::new(file))
         .read_info().map_err(invalid)?;
     let mut rgb = vec![0; reader.output_buffer_size().ok_or(E_INVALIDARG)?];
     let info = reader.next_frame(&mut rgb).map_err(invalid)?;
@@ -454,7 +474,7 @@ impl Gpu {
             let signature = Self::text_view(&device, crate::name::signature(&text));
             let apart = Self::text_view(&device, crate::name::letters_apart(&text));
             let s_shape = text.starts_with(['S', 's']);
-            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: std::array::from_fn(|_| OnceCell::new()), artwork: Default::default(), small: std::array::from_fn(|_| OnceCell::new()), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
+            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: std::array::from_fn(|_| OnceCell::new()), artwork: Default::default(), small: std::array::from_fn(|_| RefCell::new(None)), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
         }
     }
 
@@ -478,24 +498,26 @@ impl Gpu {
     }
 
     fn artwork_view(&self, index: usize, small: bool) -> Result<ID3D11ShaderResourceView> {
+        let there = || crate::paintings::here(crate::ART_SCENES[index]);
+        let real = there();
         let small = small || index < crate::PRIVATE_ART; // these are read point by point and have one size
         if small {
-            if let Some(view) = self.small[index].get() {
+            if let Some((_, view)) = self.small[index].borrow().as_ref().filter(|s| s.0 == real) {
                 return Ok(view.clone());
             }
-        } else if let Some((_, view)) = self.artwork.borrow().iter().find(|a| a.0 == index) {
+        } else if let Some((_, _, view)) = self.artwork.borrow().iter().find(|a| (a.0, a.1) == (index, real)) {
             return Ok(view.clone());
         }
         let view = if small && index >= crate::PRIVATE_ART {
-            let ready = DECODED[index].lock().ok().and_then(|mut d| d.take());
+            let ready = DECODED[index].lock().ok().and_then(|mut d| d.take()).filter(|d| d.0 == real);
             let (w, h, blocks) = match ready {
-                Some(ready) => ready,
-                None => pack(&decode(index)?),
+                Some((_, w, h, blocks)) => (w, h, blocks),
+                None => pack(&doubled(decode(index)?)),
             };
             let view = self.painting((w, h), DXGI_FORMAT_BC1_UNORM, &blocks, w * 2)?;
             if self.hand_over {
                 if let Ok(mut place) = DECODED[index].lock() {
-                    *place = Some((w, h, blocks));
+                    *place = Some((there(), w, h, blocks));
                 }
             }
             view
@@ -504,11 +526,12 @@ impl Gpu {
             self.painting((w, h), DXGI_FORMAT_R8G8B8A8_UNORM, rgba.as_flattened(), w * 4)?
         };
         if small {
-            let _ = self.small[index].set(view.clone());
+            *self.small[index].borrow_mut() = Some((there(), view.clone())); // a damaged file is found out only now
         } else {
             let mut kept = self.artwork.borrow_mut();
+            kept.retain(|a| a.0 != index);
             kept.truncate(KEPT - 1);
-            kept.insert(0, (index, view.clone()));
+            kept.insert(0, (index, there(), view.clone()));
         }
         Ok(view)
     }
@@ -1695,7 +1718,7 @@ fn keeps_up_on_the_desktop() -> Result<()> {
 }
 
 #[cfg(test)]
-fn decode_file(file: &[u8]) -> Result<Art> {
+fn decode_any(file: &[u8]) -> Result<Art> {
     if file.starts_with(&[0xFF, 0xD8]) {
         let mut reader = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(file));
         let rgb = reader.decode().map_err(|_| E_INVALIDARG)?;
@@ -1796,7 +1819,7 @@ fn look() {
         let code = bytes(&code.unwrap());
         let painting = ["src/more", "team/art"].iter().flat_map(|d| ["jpg", "png"].map(|e| format!("{d}/{n}.{e}"))).find_map(|p| std::fs::read(p).ok());
         let art = painting.map(|file| {
-            let (w, h, rgba) = decode_file(&file).unwrap();
+            let (w, h, rgba) = decode_any(&file).unwrap();
             gpu.painting((w, h), DXGI_FORMAT_R8G8B8A8_UNORM, rgba.as_flattened(), w * 4).unwrap()
         });
         let mut shader: Option<ID3D11PixelShader> = None;
@@ -1884,4 +1907,41 @@ fn look() {
         let best = (0..4).map(|_| time(60)).fold(f32::MAX, f32::min);
         println!("{n}: effort {:.0} (hundredths of a millisecond), {:.0}% of it moves in 0.7 s", best * 100_000.0, share * 100.0);
     }
+}
+
+/// Until a painting is downloaded, its card and the wallpaper are drawn from the small copy in `src/small`: that must look the
+/// same too, only less sharp.
+#[test]
+fn small_copies_show_the_same() -> Result<()> {
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let size = (480, 270);
+    let (target, _) = gpu.canvas(size)?;
+    let mut bad = Vec::new();
+    for a in crate::paintings::AWAY {
+        let scene = SCENES.iter().position(|s| s.0 == a.0).unwrap();
+        let index = crate::ART_SCENES.iter().position(|&s| s == scene).unwrap();
+        let source = std::fs::read(format!("{}/src/{}.jpg", env!("CARGO_MANIFEST_DIR"), a.1)).unwrap();
+        let mut worst = (0, 0, 0);
+        for time in [5.0, 12.0, 31.0] {
+            let shots: Vec<_> = [&source[..], crate::ART[index]].iter().map(|file| {
+                let (w, h, blocks) = pack(&doubled(decode_file(index, file)?));
+                *gpu.small[index].borrow_mut() = Some((false, gpu.painting((w, h), DXGI_FORMAT_BC1_UNORM, &blocks, w * 2)?));
+                gpu.draw_scene(&target, size, scene, time)?;
+                gpu.pixels(&target, size)
+            }).collect::<Result<_>>()?;
+            for y in 0..(size.1 / 10) as usize {
+                for x in 0..(size.0 / 10) as usize {
+                    let sum = |shot: &Vec<u8>, c: usize| (0..100).map(|i| shot[((y * 10 + i / 10) * size.0 as usize + x * 10 + i % 10) * 3 + c] as i32).sum::<i32>() / 100;
+                    let off = (0..3).map(|c| (sum(&shots[0], c) - sum(&shots[1], c)).abs()).max().unwrap();
+                    worst = worst.max((off, x, y));
+                }
+            }
+        }
+        println!("{:3} at {:?} {}", worst.0, (worst.1, worst.2), a.0);
+        if worst.0 > 34 {
+            bad.push(a.0);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+    Ok(())
 }

@@ -7,6 +7,7 @@ cbuffer Panel : register(b0) {
     float4 fade;   // invisible above x and below w, solid from y to z
     float4 ring;   // colour and strength of the line around it
     float shade; float unit; float melt; float edge;
+    float spin; float grey; float dusk; float spare;   // turned by so much; without its colours; darker towards the foot
 };
 Texture2D<float4> image : register(t0);
 SamplerState smooth : register(s0);
@@ -19,10 +20,15 @@ float corner(float2 p, float2 size, float r) {
 float4 panel(float4 pos : SV_Position) : SV_Target {
     float2 size = box.zw * 0.5;
     float2 p = pos.xy - box.xy - size;
+    float2 way = float2(cos(spin), sin(spin));
+    p = float2(dot(p, way), dot(p, float2(-way.y, way.x)));
     p *= 1 + dot(p, tilt) / (900 * unit);      // seen from a point in front of the window
     float d = corner(p, size, radius);
     float2 t = p / box.zw + 0.5;
     float3 c = image.SampleLevel(smooth, lerp(uv.xy, uv.zw, saturate(t)), 0).rgb;
+
+    c = lerp(c, dot(c, float3(0.3, 0.59, 0.11)) * 0.55, grey);
+    c *= 1 - dusk * (0.22 + 0.58 * smoothstep(0.30, 0.78, t.y));
 
     // Light under the mouse, and along the edge nearest to it
     float2 l = (p - light) / box.z;

@@ -17,11 +17,11 @@ const MELT: f32 = 0.60;
 
 /// A picture on its way to the screen, in pixels.
 pub struct Piece {
-    panel: Panel,
-    view: ID3D11ShaderResourceView,
-    margin: f32,
+    pub panel: Panel,
+    pub view: ID3D11ShaderResourceView,
+    pub margin: f32,
     /// Drawn only between these two, from left to right.
-    sides: Option<(f32, f32)>,
+    pub sides: Option<(f32, f32)>,
 }
 
 /// The colour of buttons and marks while a wallpaper is on.
@@ -93,6 +93,7 @@ impl App {
                 self.clock += passed.min(0.25);
             }
 
+            self.follow_getting();
             self.follow_scene();
             self.gpu.context.ClearState();
             self.draw_scenes(active, client.right as u32, width / unit, height / unit)?;
@@ -332,7 +333,7 @@ impl App {
         };
         if self.tab == Tab::Updates {
             (self.max_scroll, self.scroll_to, self.grid, self.reveal) = (0.0, 0.0, (0, 0, 1), false);
-            self.update_page(width, dock_top, ((open - 0.55) / 0.45).max(0.0));
+            self.update_page(width, dock_top, unit, ((open - 0.55) / 0.45).max(0.0));
         } else {
             self.card_grid(width, height, tall, scroll, dock_top, grown, unit, &bench);
         }
@@ -378,9 +379,10 @@ impl App {
         let views = [0, 2].map(|i| (hero.scenes[i].is_some()).then(|| hero.faces[i].view.clone()));
         let here = self.motion.ease(key("hero", 0), (fresh || views[1].is_some()) as u8 as f32, 12.0);
         let crop = [0.0, mix(rows[0], 0.0, page), 1.0, mix(rows[1], 1.0, page)];
+        let open = self.motion.springs.get(&key("open", 0)).map_or(0.0, |s| s.at.clamp(0.0, 1.0));
         let (melt, round) = (mix(MELT, 1.0, page), 14.0 * unit * page);
         let large = Panel {
-            uv: crop, shade: 1.0 - page, melt, alpha: here * away, unit, radius: round, shadow: page, edge: page,
+            uv: crop, shade: (1.0 - page) * (1.0 - 0.75 * open), dusk: open, melt, alpha: here * away, unit, radius: round, shadow: page, edge: page,
             fade: [-2.0, -1.0, 1e5, 2e5],
             ..Panel::default()
         };
@@ -611,6 +613,7 @@ impl App {
             let ready = self.motion.go(&mut c.shown, self.drawn[scene].is_some() as u8 as f32, 9.0, 0.003);
             self.cards[own] = c;
 
+            let (grey, flash) = if clock_tab { (0.0, 0.0) } else { self.colours_of(scene) };
             let mut shown = grow(r, hover * 4.0 - press * 5.0);
             shown.top += (1.0 - arrived) * 30.0 - hover * 2.0;
             shown.bottom += (1.0 - arrived) * 30.0 - hover * 2.0;
@@ -626,8 +629,9 @@ impl App {
                     shine: hover,
                     shadow: 0.55 + 0.45 * hover,
                     fade: [6.0 * unit, (TOP + 12.0) * unit, (bottom + 6.0) * unit, (bottom + 40.0) * unit],
-                    ring: [tint.r, tint.g, tint.b, mark],
-                    shade: 0.0, unit, melt: 1.0, edge: 1.0,
+                    ring: [tint.r, tint.g, tint.b, mark.max(flash)],
+                    shade: 0.0, unit, melt: 1.0, edge: 1.0, grey,
+                    ..Panel::default()
                 },
                 view: self.thumbs[scene].view.clone(),
                 margin: 48.0 * unit,
@@ -678,7 +682,8 @@ impl App {
             let mut hearted = false;
             if !clock_tab {
                 // How much work it is, as far as there is room beside the name
-                let power = shelf::POWER[shelf::effort(scene)];
+                let size = self.size_of(scene); // or how large the download is
+                let power = size.as_deref().unwrap_or(shelf::POWER[shelf::effort(scene)]);
                 let room = card - self.wide_of(name, &self.fonts.strong) - 16.0;
                 let veil = self.veil;
                 if self.wide_of(power, &self.fonts.small) < room {
@@ -686,6 +691,7 @@ impl App {
                     self.text(power, &self.fonts.right_small, rect(r.right - 110.0, y + 1.0, 107.0, 26.0), blend(MUTED, TEXT, 0.4 * hover));
                 }
                 self.veil = arrived * ready * edge(shown.top + 24.0) * if covered || grown.is_some_and(|g| contains(&g, middle)) { 0.0 } else { 1.0 };
+                self.mark_away(scene, shown, hover);
                 hearted = self.heart(scene, shown, hover);
                 self.veil = veil;
             }
@@ -707,6 +713,9 @@ impl App {
         let Some((i, from)) = chosen else { return };
         if clock_tab {
             self.choose_look(i);
+        } else if !crate::paintings::here(i) {
+            self.bring_one(i);
+            return;
         } else {
             self.origin = Some(from);
             self.change(shell::ID_SCENE + i as u32);

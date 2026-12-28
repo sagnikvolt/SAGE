@@ -157,8 +157,8 @@ impl App {
             Item::Power => self.start(),
             Item::Surprise => {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.subsec_nanos() / 100);
-                let other = (self.settings.scene + 1 + now as usize % (SCENES.len() - 1)) % SCENES.len();
-                self.change(shell::ID_SCENE + other as u32);
+                let others: Vec<usize> = (0..SCENES.len()).filter(|&s| s != self.settings.scene && crate::paintings::here(s)).collect();
+                self.change(shell::ID_SCENE + others[now as usize % others.len()] as u32);
                 self.scroll_to = 0.0; // to watch it arrive
                 if !self.running && self.starting.is_none() {
                     self.start();

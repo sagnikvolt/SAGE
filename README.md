@@ -8,7 +8,7 @@ Small GPU shaders draw every scene live behind the desktop icons, and an app let
 and no video decoder, which is where other tools spend their memory. The program is written in Rust, the scenes in HLSL.
 
 - **About 55 to 115 MB of memory** while a wallpaper runs, widgets included: richer scenes need more. The download is
-  52 MB. Read from the PC usage widget at 1920 x 1080 on Windows 11; yours can differ with the screen and the graphics driver.
+  10 MB. Read from the PC usage widget at 1920 x 1080 on Windows 11; yours can differ with the screen and the graphics driver.
 - **Made for slower PCs too**: if the graphics card cannot keep up, SAGE lowers sharpness and smoothness by itself, and it
   works without a usable graphics card.
 - **Stops drawing** while windows cover the desktop, the PC is locked or the display is off.
@@ -30,6 +30,8 @@ Click a scene and it is on your desktop. Close the gallery and only the light wa
 
 - Wallpapers: the best looking come first, in an order that three AI judges voted for. Pick a collection such as Nature or
   Space, and click the heart on the ones you love. Each card says how much power its wallpaper uses.
+- Forty are there from the start, with the best ones among them. The other sixty have a small arrow: click one and SAGE gets
+  its painting, about 0.7 MB, and puts it on. "Download all" in the Updates tab gets every one of them, 41 MB.
 - Day & night puts on a wallpaper that fits the hour: bright by day, warm in the evening, dark and calm at night.
 - Widgets tab: fourteen widgets for every wallpaper, drawn to belong in that scene: clock, PC usage, battery, date,
   calendar, notes, tasks, timer, countdown, world clock, moon, year, water and a daily line. Pick one to show it, and give
@@ -40,13 +42,13 @@ Click a scene and it is on your desktop. Close the gallery and only the light wa
 - Drag a widget on the preview to move it, or pull its corner to resize it. Widgets keep clear of each other and of your
   desktop icons. Each wallpaper remembers its own places; "Undo" takes a step back and "Reset layout" returns them all.
 - Updates tab: says whether there is a newer SAGE, with a table of what it changes. It looks once a day and tells you once;
-  you decide when to download it. The daily look can be switched off. The Microsoft Store version is updated by the Store.
+  you decide when to download it. The wallpapers that are not on your PC yet are there too. The daily look can be switched off. The Microsoft Store version is updated by the Store.
 - Tray icon: click to open the gallery, right-click for a quick menu.
 - Keyboard in the gallery: Tab or arrow keys to move, Enter to choose, Esc to close.
 - Drawing stops while windows cover the desktop, the PC is locked, or the display is off.
 - If the wallpaper ever stands still, Settings has a "Reset" button. Your widgets and notes stay.
 - It never changes your normal wallpaper. Turn it off, and that is what you see again.
-- Settings are saved in `sage.ini` beside the program; drawing errors go to `sage.log`, and what it knows about updates to
+- Downloaded paintings are in the folder `paintings` beside the program. Settings are saved in `sage.ini` there; drawing errors go to `sage.log`, and what it knows about updates to
   `sage.update` and `sage.news`. Notes, tasks and the timer are in `sage.desk`, on this PC only.
 
 ## A name in the scenery
@@ -64,12 +66,13 @@ With Rust and the Visual Studio C++ build tools:
 
     cargo build --release
 
-This makes `target\release\sage.exe`. For the installer, with Python 3.10 to 3.12:
+This makes `target\release\sage.exe`, with every painting in it. For the small installer, whose other paintings are downloaded, with Python 3.10 to 3.12:
 
     py -3.10 installer/build.py
 
 This makes `installer/SAGE-<version>.msi`. `python installer/store.py` makes the Microsoft Store package. For each release raise `version` in `Cargo.toml` and
-write what is new in `news.txt`, the table on the Updates tab.
+write what is new in `news.txt`, the table on the Updates tab. After a painting was added or changed, push it and run
+`python installer/paintings.py COMMIT` with that commit: it lists what the public program downloads, with the SHA-256 of each.
 
 `cargo test --release` needs a Direct3D 11 PC.
 
@@ -88,6 +91,7 @@ write what is new in `news.txt`, the table on the Updates tab.
 - `src/name.rs`: the letters for the hidden name
 - `src/shell.rs`: desktop, tray icon and start-up entry
 - `src/update.rs`: looks for a new version, in a short-lived process of its own (`--check-update`)
+- `src/paintings.rs`: gets the paintings that are not in the program, in a process of its own (`--get-paintings`)
 - `src/store.rs`: what differs in the Microsoft Store version
 - `src/scenes.hlsl`, `src/interface.hlsl`, `src/widgets.hlsl`: the scenes, the app's window and the widgets, in the GPU's shader language
 

@@ -23,6 +23,7 @@
 !/installer/build.py
 !/installer/program.py
 !/installer/store.py
+!/installer/paintings.py
 !/src/
 /src/*
 !/src/main.rs
@@ -36,12 +37,16 @@
 !/src/gallery/write.rs
 !/src/gallery/motion.rs
 !/src/gallery/dock.rs
+!/src/gallery/getting.rs
 !/src/gallery/hand.rs
 !/src/gallery/icons.rs
 !/src/gallery/shelf.rs
 !/src/gallery/frame.rs
 !/src/gallery/film.rs
 !/src/day.rs
+!/src/paintings.rs
+!/src/paintings.txt
+!/src/small/
 !/src/desk.rs
 !/src/gfx.rs
 !/src/name.rs

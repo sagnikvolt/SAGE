@@ -62,7 +62,7 @@ V move(V u){
  return a;
 }
 C life(V u,V p,C c){
- V k=V(1.777,1);float open=max(open_(c),smoothstep(.245,.215,u.y)),water=smoothstep(SHORE-.002,SHORE+.004,u.y);
+ V k=V(1.777,1);float open=max(open_(c),smoothstep(.014,0,u.y-(u.x<.6?.32:.258))),water=smoothstep(SHORE-.002,SHORE+.004,u.y);
  float sky=open*(1-water),deep=open*water;
  // In the lake the same lights lie upside down and waver
  V q=p;
