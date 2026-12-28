@@ -1,7 +1,7 @@
 // name: Lantern River
 // shelves: Nature, Calm, Adventure
 // day: Evening, Night
-// effort: 300
+// effort: 210
 // colours: 2a1838 fff0d2 ffc05a c77fb4
 // night: yes
 // dial: 0
@@ -56,53 +56,89 @@ V move(V u){
 float gust(){return pow(saturate(sin(T*.29)),6)+.6*pow(saturate(sin(T*.47+2)),8);}
 /// Petals ride down the river on the same current as the lanterns, turning slowly
 void petal(V q,inout C c){
+ V here=0;float size=0;int who=-1;
  [loop]for(int i=0;i<8;i++){
   float z=9.5-frac((T*FLOW+i*1.11)/8.9)*8.9,s=1/z;[branch]if(abs(q.y-488-312*s)>34*s+4||s<.105)continue;float o=(rnd(V(i,7))*2-1);o=sign(o)*(.30+.75*abs(o));
   V at=V(560+470*s+1000*o*s+22*s*sin(T*.4+i*2),488+312*s+3*s*sin(T*.9+i)),d=(q-at)/(s*.95);
-  [branch]if(abs(d.x)<60&&abs(d.y)<34){
-   int k=i%PETALS;float4 a=PETAL_AT[k];float r=T*(.16+.1*frac(i*.37))*(i&1?1:-1)+i,x=cos(r);
-   d.y*=1.0;d=V(d.x*x+d.y*2.2*sin(r),-d.x*.42*sin(r)+d.y*x);
-   float4 f=part(d+a.zw/2,a.xy,a.zw,DOWN),h=part(V(d.x,-(d.y-9))+a.zw/2,a.xy,a.zw,DOWN);float seen=smoothstep(.105,.17,s);
-   c*=1-.35*h.a*seen;c=lerp(c,f.rgb*(.80+.25*s),f.a*seen);
-  }
+  if(abs(d.x)<60&&abs(d.y)<34){here=d;size=s;who=i;}
+ }
+ [branch]if(who>=0){
+  int i=who;float s=size;V d=here;
+  int k=i%PETALS;float4 a=PETAL_AT[k];float r=T*(.16+.1*frac(i*.37))*(i&1?1:-1)+i,x=cos(r);
+  d=V(d.x*x+d.y*2.2*sin(r),-d.x*.42*sin(r)+d.y*x);
+  float4 f=part(d+a.zw/2,a.xy,a.zw,DOWN),h=part(V(d.x,-(d.y-9))+a.zw/2,a.xy,a.zw,DOWN);float seen=smoothstep(.105,.17,s);
+  c*=1-.35*h.a*seen;c=lerp(c,f.rgb*(.80+.25*s),f.a*seen);
  }
 }
-/// A swan and her two young swim across. `d` from the waterline under her
+// ---- A swan and her two cygnets swim their own round on the open water left of the lanterns' lane. They never come to a lantern:
+// team/layers/paths106.py has the same numbers and proves it. Their round takes half the lanterns' round, on the same clock.
+float4 birdat(int n){
+ float u=frac(T*(FLOW/10.8)*2.-(n==0?0.:n==1?12.6/46.9565:20.9/46.9565));
+ float th=TAU*u+.34*sin(2.*TAU*u);
+ V at=V(265.+162.*cos(th),637.-35.7*sin(th)+(n==0?0.:n==1?-1.4:1.4));
+ return float4(at,(at.y-488.)/212.,clamp(sin(th)*3.5,-1.,1.));   // place, size, and +1 heading left, -1 heading right
+}
+// `d` from the waterline under the middle of the bird, in its own size, turned the way the sprite looks
 float4 swan(V d,int n){
  float up=smoothstep(-55,-140,d.y),nod=sin(T*(n?1.7:1.05)+n*2);
  d.x-=(n?5:9)*up*nod;d.y-=(n?3:2.5)*up*sin(T*(n?1.7:1.05)+n*2+1);
  d=turn(d,.018*sin(T*1.2+n*1.7));
- float4 a=n?float4(CYGNET_):float4(SWAN_);return part(d+(n?V(47,81):V(76,147)),a.xy,a.zw,DOWN);
+ float4 a=n?float4(CYGNET_):float4(SWAN_);return part(d+(n?V(66,81):V(116,147)),a.xy,a.zw,DOWN);
 }
 void over(inout float4 o,C l,float a){o=o*(1-a)+float4(l*a,a);}
-/// All three as one layer (colour already times cover), so that lanterns can pass behind and before them
-float4 swans(V q){
- float4 o=0;float t=frac(T/98.+.10)*98,x=t/70.;
- [branch]if(x<1&&q.y>440&&q.y<880){
- [loop]for(int n=0;n<3;n++){
-  float v=x-(n?.075+.050*n:0),bob=2.2*sin(T*1.3+n*2);
-  V at=V(1810-2080*v+(n?10*sin(T*.5+n*3):0),lerp(704,634,v)+(n==1?17:n==2?-9:0)+bob);float s=lerp(1.08,.84,v);V d=(q-at)/s;
-  [branch]if(d.x>-95&&d.x<335&&abs(d.y)<175){
-   // Lines of light run out behind her on the water
-   float w=d.x/(n?.6:1),e=abs(abs(d.y-3)-(w+60)*.17);o.rgb+=C(.85,.62,.42)*(n?.10:.17)*smoothstep(5,0,e)*smoothstep(330,40,w)*smoothstep(-70,-30,w)*(.6+.4*sin(w*.16-T*3));
-   [branch]if(d.x<170){
-    if(d.y>-2){V m=V(d.x+(2+.09*d.y)*sin(d.y*.16-T*2.4+n)+2*sin(d.y*.37+T*3.4),-d.y*1.05);float4 r=swan(m,n);over(o,r.rgb*C(.55,.62,.60),r.a*.62*smoothstep(150,20,d.y)*(.70+.30*sin(d.y*.24-T*2.7)));}
-    over(o,0,.40*glow((d-V(n?0:30,2))*V(1,5),n?40:76));
-    float4 f=swan(d,n);f.a*=smoothstep(1.5,-1.5,d.y+1.2*sin(d.x*.12+T*3));
-    over(o,f.rgb*lerp(C(.84,.80,.98),C(1.10,.92,.74),smoothstep(900,1150,at.x)*smoothstep(1500,1300,at.x)*.7+.25),f.a);
-    o.rgb+=C(1,.86,.70)*.30*smoothstep(2.6,.6,abs(d.y-1.2*sin(d.x*.12+T*3)))*smoothstep(n?48:92,n?30:70,abs(d.x-(n?0:36)));
-   }
+// the warm light of all the lanterns that falls on something at `q`
+float lamps(V q){
+ float l=0;
+ [loop]for(int i=0;i<9;i++){float s=size_(i);l+=smoothstep(.09,.11,s)*saturate(s*1.4)*glow(q-place(s,i)+V(0,110*s),170+330*s);}
+ return saturate(l);
+}
+// one bird, its mirror, shadow and the lines on the water behind it; `way` +1 looking left, -1 looking right
+void onebird(V q,int n,V at,float s,float way,float speed,float weight,inout float4 o){
+ V d=(q-at)/s;d.y-=(1.3*sin(T*2.2+n*2))/s;
+ float wide=max(abs(way),.42),sg=way<0?-1.:1.,half_=n?66.:117.;
+ [branch]if(abs(d.x)<half_*1.25+40&&d.y>-170&&d.y<175){
+  float4 t=o;
+  V m=V(d.x*sg/wide,d.y);
+  float w=d.x*sg/(n?.6:1.),e=abs(abs(d.y-3)-(w+60)*.17);
+  t.rgb+=C(.85,.62,.42)*(n?.11:.17)*smoothstep(5,0,e)*smoothstep(150,40,w)*smoothstep(-70,-30,w)*(.6+.4*sin(w*.16-T*3))*speed;
+  [branch]if(d.y>-2){
+   V mm=V(m.x+(2+.09*d.y)*sin(d.y*.16-T*2.4+n)+2*sin(d.y*.37+T*3.4),-d.y*1.05);float4 r=swan(mm,n);
+   over(t,r.rgb*C(.55,.62,.60),r.a*.62*smoothstep(150,20,d.y)*(.70+.30*sin(d.y*.24-T*2.7))*wet106(q));
   }
- }}
+  over(t,0,.40*glow(d*V(1,5),n?40:76)*wet106(q));
+  float4 f=swan(m,n);f.a*=smoothstep(1.5,-1.5,d.y+1.2*sin(d.x*.12+T*3));
+  [branch]if(f.a>.004){
+   float warm=lamps(at+V(0,-50*s));
+   // cool evening on the whole bird, the lanterns' gold on the side that faces them (they are to the right)
+   C lit=lerp(C(.80,.77,.96),C(1.20,.95,.66),warm*(.35+.65*smoothstep(-half_*.7,half_*.7,d.x+.25*(d.y+60))));
+   over(t,f.rgb*lit,f.a);
+  }
+  t.rgb+=C(1,.86,.70)*.30*smoothstep(2.6,.6,abs(d.y-1.2*sin(d.x*.12+T*3)))*smoothstep(half_*.62,half_*.4,abs(d.x))*weight;
+  o=lerp(o,t,weight);
+ }
+}
+/// All three as one layer (colour already times cover), the farthest first
+float4 swans(V q){
+ float4 o=0;
+ [branch]if(q.x<680&&q.y>440&&q.y<860){
+  float4 b0=birdat(0),b1=birdat(1),b2=birdat(2);
+  int i0=(b0.y<=b1.y&&b0.y<=b2.y)?0:(b1.y<=b2.y?1:2),i2=(b0.y>b1.y&&b0.y>b2.y)?0:(b1.y>b2.y?1:2),i1=3-i0-i2;
+  [unroll]for(int k=0;k<3;k++){
+   int n=k==0?i0:k==1?i1:i2;float4 b=n==0?b0:n==1?b1:b2;
+   // While it turns, the one view melts into the other in a short moment
+   float other=b.w<0?-1.:1.,mix_=saturate(.5+b.w*other*.5/.07);
+   onebird(q,n,b.xy,b.z,b.w,abs(b.w),1.,o);
+   [branch]if(abs(b.w)<.07)onebird(q,n,b.xy,b.z,-b.w-.0001*other,abs(b.w),1.-mix_,o);
+  }
+ }
  return o;
 }
 /// Now and then a koi leaps, and rings run out where it left the water and where it falls in
 void koi(V q,inout C c){
  float t=frac(T/23.+.70)*23;
- // not while the swans are there
- float v=(frac((T-t)/98.+.10)*98)/70.;bool free=v<.40||v>.80;
- [branch]if(free&&t<6&&q.y>520&&q.x>300&&q.x<960){
-  float x=t/1.35;V a=V(760,772),b=V(520,790);
+ // in front of the swans' water and left of the lanterns' lane
+ [branch]if(t<6&&q.y>520&&q.x>230&&q.x<830){
+  float x=t/1.35;V a=V(625,886),b=V(438,898);
   [unroll]for(int n=0;n<2;n++){
    float z=t-(n?1.30:.05);V d=(q-(n?b:a))*V(1,3.0);float l=length(d);
    if(z>0){c+=C(.92,.70,.48)*.42*exp(-z*.75)*(smoothstep(5,0,abs(l-58*z-8))+.7*smoothstep(4,0,abs(l-58*z+14)))*step(l,190);
@@ -110,12 +146,41 @@ void koi(V q,inout C c){
     [loop]for(int k=0;k<6;k++){V o=V((rnd(V(k,n))*2-1)*85,-150-110*rnd(V(n,k+3)))*z+V(0,260*z*z);V e=q-(n?b:a)-o;c+=C(1,.85,.70)*.8*smoothstep(3.2,1.2,length(e*V(1,.7)))*step(o.y,0);}}
   }
   [branch]if(x<1.12){
-   V at=lerp(a,b,x)-V(0,215*4*x*(1-x)*.80-34),d=q-at;d=turn(d,1.15-2.3*x);
+   V at=lerp(a,b,x)-V(0,215*4*x*(1-x)*.62-34),d=q-at;d=turn(d,1.15-2.3*x);
    float tail=smoothstep(10,75,d.x+d.y*.5);d.x+=tail*9*sin(t*17);
    float4 f=part(d+V(68,60),KOI);f.a*=step(q.y,lerp(a.y,b.y,x)+2*sin(q.x*.1));
    c=lerp(c,f.rgb*C(.98,.88,.84),f.a);
   }
  }
+}
+void onelantern(V q0,int i,inout C c){
+ float s=size_(i);V at=place(s,i),d=(q0-at)/s;
+ float seen=smoothstep(.091,.108,s),f=.86+.09*sin(T*7.3+i*3)+.07*sin(T*12.7+i*5)+.05*sin(T*3.1+i);
+   float lean=.030*sin(T*.62+i*1.9);
+   // The mirror image breaks on the waves
+   if(d.y>-34){
+    float w=saturate((d.y+30)/300);V m=V(d.x+(6+26*w)*sin(d.y*.085-T*2.1+i)+(3+10*w)*sin(d.y*.21+T*3.2),-d.y*1.0-8);
+    float edge=-26*abs(d.x)/186;                       // the raft's two front sides run back from the corner
+    float4 r=lantern(turn(m+V(0,2*edge),-lean),s);
+    float bands=.62+.38*sin(d.y*.16-T*2.6+3*sin(d.x*.012+i));
+    PAINT(r.rgb*C(1.05,.78,.55)*f,r.a*.80*bands*smoothstep(1,.25,w)*smoothstep(edge-4,edge+6,d.y)*seen);
+   }
+   float4 l=lantern(turn(d,lean),s);
+   C k=l.rgb*lerp(1,f*1.10,smoothstep(.25,.6,l.r));
+   k+=C(1,.72,.30)*.45*glow((d-V(-29,-90))*V(1.2,.8),26)*f;
+   // Far away they fade into the mist
+   c=lerp(c,lerp(k,ink(0xd9a08c),.35*smoothstep(.22,.07,s)),l.a*seen);
+   // Water laps at the raft
+   c+=C(1,.78,.42)*.30*f*seen*smoothstep(5,0,abs(d.y+30*abs(d.x)/186-6-3*sin(d.x*.06+T*2)))*step(abs(d.x),186);
+}
+float sway(float y,float root,int w){
+ float h=saturate((y-108)/330),k=w*2.399;
+ return pow(h,1.35)*(26*wind(k*.35+root*.004,T*1.05-1.5*h)+6*sin(T*1.7+k-3*h)+18*gust()*sin(T*2.6-root*.006-3*h)+2.5*h*sin(T*4.1+k-9*h));
+}
+void strand(V q0,int w,inout C c){
+ float4 at=WILLOW_AT[w],on=WILLOW_ON[w];V m=q0-on.xy;
+ float h=saturate((q0.y-108)/330),k=w*2.399,x=sway(q0.y,on.x,w);
+ m.x-=x;m.y-=.09*abs(x);float4 f=part(m,at.xy,at.zw,DOWN);c=lerp(c,f.rgb*(1+.10*sin(T*.9+k-3*h)),f.a);
 }
 C life(V u,V p,C c){
  V q0=u*V(1664,936);
@@ -142,47 +207,41 @@ C life(V u,V p,C c){
  int first=0;{float m=9;for(int k=0;k<9;k++){float z=size_(k);if(z<m){m=z;first=k;}}}
  [branch]if(u.y>.53)c+=C(1,.70,.26)*.55*glints(u,.52)*saturate((c.r-c.b)*1.6)*smoothstep(.53,.60,u.y);
  [branch]if(q0.y>500)petal(q0,c);
- float4 sw=swans(q0);bool gone=false;
+ // the swans lie under the lanterns' light; their paths never meet
+ float4 sw=swans(q0);c=c*(1-sw.a)+sw.rgb;
+ // Which lanterns lie at this place (the nearest three); they are drawn after the round, which is far cheaper than inside it
+ int4 here=-1;
  [loop]for(int j=0;j<9;j++){
   int i=(first+j)%9;float s=size_(i);
-  if(!gone&&s>.58){c=c*(1-sw.a)+sw.rgb;gone=true;}
   [branch]if(q0.y<488-128*s-10)continue;
   [branch]if(abs(q0.x-lane(s))>470*s+30||q0.y>488+750*s+10)continue;
   V at=place(s,i),d=(q0-at)/s;
   float seen=smoothstep(.091,.108,s),f=.86+.09*sin(T*7.3+i*3)+.07*sin(T*12.7+i*5)+.05*sin(T*3.1+i);
   // Its light on the air and on the water
   c+=fire*seen*f*max(.24*glow(d-V(-10,-120),210)+.10*glow((d-V(-10,120))*V(1,.55),240)-.006,0)*(.55+.45*saturate(s*2));
-  [branch]if(abs(d.x)<222&&d.y>-292&&d.y<262){
-   float lean=.030*sin(T*.62+i*1.9);
-   // The mirror image breaks on the waves
-   if(d.y>-34){
-    float w=saturate((d.y+30)/300);V m=V(d.x+(6+26*w)*sin(d.y*.085-T*2.1+i)+(3+10*w)*sin(d.y*.21+T*3.2),-d.y*1.0-8);
-    float edge=-26*abs(d.x)/186;                       // the raft's two front sides run back from the corner
-    float4 r=lantern(turn(m+V(0,2*edge),-lean),s);
-    float bands=.62+.38*sin(d.y*.16-T*2.6+3*sin(d.x*.012+i));
-    PAINT(r.rgb*C(1.05,.78,.55)*f,r.a*.80*bands*smoothstep(1,.25,w)*smoothstep(edge-4,edge+6,d.y)*seen);
-   }
-   float4 l=lantern(turn(d,lean),s);
-   C k=l.rgb*lerp(1,f*1.10,smoothstep(.25,.6,l.r));
-   k+=C(1,.72,.30)*.45*glow((d-V(-29,-90))*V(1.2,.8),26)*f;
-   // Far away they fade into the mist
-   c=lerp(c,lerp(k,ink(0xd9a08c),.35*smoothstep(.22,.07,s)),l.a*seen);
-   // Water laps at the raft
-   c+=C(1,.78,.42)*.30*f*seen*smoothstep(5,0,abs(d.y+30*abs(d.x)/186-6-3*sin(d.x*.06+T*2)))*step(abs(d.x),186);
-  }
+  if(abs(d.x)<212&&d.y>-286&&d.y<262)here=int4(here.yzw,i);
  }
- if(!gone)c=c*(1-sw.a)+sw.rgb;
+ [branch]if(here.x>=0)onelantern(q0,here.x,c);
+ [branch]if(here.y>=0)onelantern(q0,here.y,c);
+ [branch]if(here.z>=0)onelantern(q0,here.z,c);
+ [branch]if(here.w>=0)onelantern(q0,here.w,c);
  koi(q0,c);
  // Irises and their leaves on the bank
  float blow=gust();
  [branch]if(u.y>.34&&u.y<.60&&(u.x>.60||u.x<.10)){LEAVES(GRASS,q0,.050,.25+.8*blow,0)LEAVES(IRIS,q0,.12,.2+.8*blow,0)}
  // The willow, strand by strand; the wind runs through it from one side to the other
- [branch]if(q0.x>600&&q0.x<1340&&q0.y>105&&q0.y<500)[loop]for(int w=0;w<WILLOWS;w++){
-  float4 at=WILLOW_AT[w],on=WILLOW_ON[w];V m=q0-on.xy;
-  [branch]if(m.x>-46&&m.x<at.z+46&&m.y>-2&&m.y<at.w+8){
-   float h=saturate((q0.y-108)/330),k=w*2.399,x=pow(h,1.35)*(26*wind(k*.35+on.x*.004,T*1.05-1.5*h)+6*sin(T*1.7+k-3*h)+18*blow*sin(T*2.6-on.x*.006-3*h)+2.5*h*sin(T*4.1+k-9*h));
-   m.x-=x;m.y-=.09*abs(x);float4 f=part(m,at.xy,at.zw,DOWN);c=lerp(c,f.rgb*(1+.10*sin(T*.9+k-3*h)),f.a);
+ [branch]if(q0.x>600&&q0.x<1340&&q0.y>105&&q0.y<500){
+  int3 w3=-1;
+  [loop]for(int w=0;w<WILLOWS;w++){
+   float4 at=WILLOW_AT[w],on=WILLOW_ON[w];V m=q0-on.xy;
+   // only those whose own cut-out, swung by the wind, really lies here
+   [branch]if(m.x>-46&&m.x<at.z+46&&m.y>-2&&m.y<at.w+8){
+    float x=sway(q0.y,on.x,w);if(m.x-x>1&&m.x-x<at.z-2)w3=int3(w3.yz,w);
+   }
   }
+  [branch]if(w3.x>=0)strand(q0,w3.x,c);
+  [branch]if(w3.y>=0)strand(q0,w3.y,c);
+  [branch]if(w3.z>=0)strand(q0,w3.z,c);
  }
  [branch]if(u.y>.16)c+=C(1,.82,.40)*.95*sparks(p+1,5)*smoothstep(.16,.4,u.y);
  PAINT(ink(0xf0a8c6),.85*petals(p*1.1,.70)*smoothstep(.05,.3,u.y));

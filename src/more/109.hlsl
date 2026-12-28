@@ -1,7 +1,7 @@
 // name: Maple Tea House
 // shelves: Nature, Calm
 // day: Morning, Afternoon, Evening
-// effort: 254
+// effort: 162
 // colours: f6e7c6 2b3335 b5301d 3f7076
 // night: no
 // dial: 3
@@ -9,74 +9,138 @@
 // widgets: 0.80
 // stamp: 5
 #define FOCUS .45
-static const float DOWN=600;
+static const float DOWN=1088;
 #define LANTERNS 1
-static const float4 LANTERN_AT[1]={float4(1552,936,77,128)};
+static const float4 LANTERN_AT[1]={float4(1550,1354,77,128)};
 static const float4 LANTERN_ON[1]={float4(473,290,510,294)};
 #define LEAFS 6
-static const float4 LEAF_AT[6]={float4(331,1478,61,33),float4(452,1478,51,29),float4(394,1478,56,32),float4(194,1478,76,38),float4(110,1478,82,40),float4(505,1478,48,20)};
+static const float4 LEAF_AT[6]={float4(946,1940,61,33),float4(1067,1940,51,29),float4(1009,1940,56,32),float4(809,1940,76,38),float4(725,1940,82,40),float4(1614,936,48,20)};
 static const float4 LEAF_ON[6]={float4(785,858,806,875),float4(1135,750,1150,770),float4(1211,813,1240,825),float4(1332,860,1365,882),float4(1134,887,1170,902),float4(1441,811,1485,815)};
 #define MAPLES 35
-static const float4 MAPLE_AT[35]={float4(1379,936,171,131),float4(369,1372,118,92),float4(0,1112,229,131),float4(0,1372,193,104),float4(140,1245,200,123),float4(628,1245,191,118),float4(1282,1245,109,112),float4(342,1245,153,122),float4(912,1112,204,127),float4(1098,1372,184,79),float4(497,1245,129,121),float4(195,1372,172,100),float4(413,1112,164,129),float4(579,1112,175,129),float4(0,936,144,174),float4(756,1112,154,129),float4(967,1372,129,81),float4(1118,1112,168,127),float4(625,1372,178,82),float4(655,936,121,143),float4(1365,1372,170,72),float4(1206,936,171,132),float4(1537,1372,124,72),float4(472,936,181,145),float4(489,1372,134,92),float4(1049,936,155,139),float4(821,1245,129,116),float4(1284,1372,79,73),float4(306,936,164,157),float4(1393,1245,101,111),float4(1288,1112,85,126),float4(272,1478,57,37),float4(941,936,106,140),float4(778,936,161,143),float4(0,1478,108,57)};
+static const float4 MAPLE_AT[35]={float4(173,1564,171,131),float4(966,1826,118,92),float4(346,1564,229,131),float4(351,1826,193,104),float4(422,1698,200,123),float4(910,1698,191,118),float4(0,1826,109,112),float4(624,1698,153,122),float4(1258,1564,204,127),float4(131,1940,184,79),float4(779,1698,129,121),float4(792,1826,172,100),float4(759,1564,164,129),float4(925,1564,175,129),float4(1468,936,144,174),float4(1102,1564,154,129),float4(0,1940,129,81),float4(1464,1564,168,127),float4(1222,1826,178,82),float4(999,1354,121,143),float4(317,1940,170,72),float4(0,1564,171,132),float4(489,1940,124,72),float4(816,1354,181,145),float4(1086,1826,134,92),float4(1393,1354,155,139),float4(1103,1698,129,116),float4(1564,1826,79,73),float4(650,1354,164,157),float4(111,1826,101,111),float4(0,1698,85,126),float4(887,1940,57,37),float4(1285,1354,106,140),float4(1122,1354,161,143),float4(615,1940,108,57)};
 static const float4 MAPLE_ON[35]={float4(249,-6,311,49),float4(368,33,444,90),float4(103,-6,215,61),float4(-6,-6,75,-5),float4(526,-6,626,-1),float4(452,-6,508,10),float4(-6,-6,-17,9),float4(619,3,677,83),float4(299,-6,407,-16),float4(100,-6,170,-24),float4(643,-6,729,-7),float4(525,25,575,78),float4(356,106,423,112),float4(283,106,337,152),float4(99,142,168,204),float4(618,106,685,159),float4(124,256,198,294),float4(-6,117,46,125),float4(187,106,239,121),float4(-6,139,-9,222),float4(411,163,524,198),float4(62,106,136,103),float4(592,106,597,87),float4(10,184,77,255),float4(754,28,752,24),float4(792,39,871,91),float4(754,63,782,117),float4(886,101,942,143),float4(599,280,673,346),float4(701,358,756,387),float4(599,253,610,248),float4(703,209,725,198),float4(506,212,572,255),float4(418,204,474,237),float4(409,204,398,184)};
 #define MIDMAPLES 7
-static const float4 MIDMAPLE_AT[7]={float4(231,1112,180,130),float4(0,1245,138,125),float4(1375,1112,193,126),float4(146,936,158,162),float4(805,1372,160,82),float4(1570,1112,64,107),float4(1073,1245,207,115)};
+static const float4 MIDMAPLE_AT[7]={float4(577,1564,180,130),float4(282,1698,138,125),float4(87,1698,193,126),float4(490,1354,158,162),float4(1402,1826,160,82),float4(1564,1698,64,107),float4(1355,1698,207,115)};
 static const float4 MIDMAPLE_ON[7]={float4(811,462,888,555),float4(1532,427,1616,503),float4(875,434,959,488),float4(964,435,1042,533),float4(1480,470,1526,543),float4(799,423,812,466),float4(868,482,970,608)};
 static const int MAPLE_GO[145]={0,6,13,21,28,36,45,52,60,64,66,66,66,66,66,66,66,74,83,92,102,114,127,136,145,149,151,151,151,151,151,151,151,157,164,170,176,182,190,195,198,198,198,198,198,198,198,198,198,201,204,207,208,210,214,218,220,220,220,220,220,220,220,220,220,220,220,220,220,220,221,223,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225,225};
 static const int MAPLE_IN[225]={2,3,6,9,17,21,2,3,6,9,17,18,21,0,2,3,8,9,13,18,21,0,1,2,8,12,13,18,0,1,4,5,8,11,12,13,4,5,7,8,10,11,12,15,22,4,5,7,10,11,15,22,4,7,10,15,22,24,25,26,24,25,26,27,25,27,2,3,6,14,17,19,21,23,2,3,6,14,17,18,19,21,23,0,2,3,8,13,14,18,21,23,0,1,2,8,12,13,18,20,33,34,0,1,4,5,8,11,12,13,20,32,33,34,4,5,7,8,10,11,12,15,20,22,32,33,34,4,5,7,10,11,15,22,31,32,4,7,10,15,22,24,25,26,31,24,25,26,27,25,27,14,16,17,19,21,23,14,16,17,18,19,21,23,13,14,16,18,21,23,12,13,18,20,33,34,12,13,20,32,33,34,12,15,20,28,30,32,33,34,15,28,30,31,32,15,28,31,14,16,23,14,16,23,14,16,23,33,32,33,28,30,32,33,28,29,30,32,28,29,28,28,29,28,29};
-#define PERCH V(1496,1245),V(135,108),DOWN
-#define PERCH_ 1496,1245,135,108
-#define FLY V(952,1245),V(119,116),DOWN
-#define FLY_ 952,1245,119,116
+#define PERCH V(214,1826),V(135,108),DOWN
+#define PERCH_ 214,1826,135,108
+#define FLY V(1234,1698),V(119,116),DOWN
+#define FLY_ 1234,1698,119,116
+#define WATER V(0,936),V(976,416),DOWN
+#define WATER_ 0,936,976,416
+#define BASE V(546,1826),V(244,104),DOWN
+#define BASE_ 546,1826,244,104
+#define FLOW V(978,936),V(488,208),DOWN
+#define FLOW_ 978,936,488,208
+#define FOAM V(0,1354),V(488,208),DOWN
+#define FOAM_ 0,1354,488,208
+#define ROUTEN 48
+static const V ROUTE[192]={V(1413,546),V(1398,559),V(1380,575),V(1367,588),V(1357,605),V(1344,632),V(1327,655),V(1310,667),V(1286,679),V(1251,701),V(1211,728),V(1177,745),V(1150,750),V(1125,749),V(1100,747),V(1076,745),V(1052,744),V(1031,744),V(1009,746),V(986,750),V(962,755),V(940,762),V(919,773),V(901,787),V(884,804),V(868,822),V(850,842),V(833,863),V(818,885),V(808,909),V(801,934),V(796,954),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(796,1100),V(1408,547),V(1394,562),V(1381,579),V(1375,593),V(1381,608),V(1398,630),V(1419,652),V(1435,670),V(1444,687),V(1445,712),V(1443,748),V(1448,782),V(1462,804),V(1475,823),V(1480,844),V(1473,864),V(1456,879),V(1429,890),V(1398,898),V(1365,903),V(1334,906),V(1305,908),V(1277,911),V(1250,913),V(1222,916),V(1195,920),V(1168,926),V(1141,935),V(1114,945),V(1088,956),V(1069,965),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1068,1100),V(1424,545),V(1409,556),V(1389,571),V(1374,584),V(1364,598),V(1352,620),V(1335,646),V(1318,662),V(1298,670),V(1269,685),V(1232,712),V(1204,744),V(1191,770),V(1186,792),V(1182,815),V(1176,838),V(1166,859),V(1148,875),V(1125,888),V(1099,897),V(1073,903),V(1045,907),V(1018,911),V(991,914),V(964,920),V(938,929),V(913,942),V(891,954),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(881,1100),V(1403,548),V(1389,563),V(1376,580),V(1372,594),V(1380,609),V(1399,631),V(1420,654),V(1435,671),V(1443,689),V(1439,714),V(1420,747),V(1393,772),V(1368,784),V(1343,790),V(1317,793),V(1291,797),V(1266,804),V(1242,815),V(1220,828),V(1200,844),V(1181,860),V(1160,877),V(1139,895),V(1119,915),V(1100,935),V(1088,951),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100),V(1087,1100)};
 
 // Three uneven autumn gusts per ~60s story loop (wave runs left to right!)
 float gustAt(float x){return pow(saturate(sin(T*.29-x*.0009)),5)+.60*pow(saturate(sin(T*.47+2.1-x*.0007)),7);}
 float gust(){return gustAt(500.);}
 
-// Streamline helper: follows the curved valley river from upper bend (x~1430, y~580) to bottom foreground
-V streamPos(float s,float lane){
- float x=lerp(1445.,1190.,smoothstep(0,.55,s))+lerp(0.,-290.,smoothstep(.45,1.,s))+lane*lerp(28.,210.,s);
- x+=45.*sin(s*6.2+lane*1.4)*smoothstep(.15,.75,s);
- float y=lerp(605.,760.,smoothstep(0,.45,s))+lerp(0.,210.,smoothstep(.40,1.,s));
- y+=14.*smoothstep(.36,.44,s)+18.*smoothstep(.60,.69,s);
- return V(x,y);
+// ---- The stream (team/layers/flow109.py drew its mask, flow and foam lines into the sheet)
+// all four channels of a piece of numbers at `q` of its own points
+float4 data109(V q,V at,float small){
+ V s=(at+q)*small-.5;int2 a=int2(s);V f=s-a;int d=DOWN*small+.5;
+ float4 k=lerp(lerp(plate.Load(int3(a,0)),plate.Load(int3(a+int2(1,0),0)),f.x),lerp(plate.Load(int3(a+int2(0,1),0)),plate.Load(int3(a+1,0)),f.x),f.y);
+ a.y+=d;
+ k.a=lerp(lerp(plate.Load(int3(a,0)).g,plate.Load(int3(a+int2(1,0),0)).g,f.x),lerp(plate.Load(int3(a+int2(0,1),0)).g,plate.Load(int3(a+1,0)).g,f.x),f.y);
+ return k;
 }
-
-V move(V u){
- V a=u*0;
- // Gentle water surface shimmer strictly inside the stream water between rocks (all tiers!)
- float w=zone(u,V(.500,.965),V(.090,.060))+zone(u,V(.800,.930),V(.160,.090))+zone(u,V(.680,.785),V(.080,.045))+zone(u,V(.845,.660),V(.100,.060));
- [branch]if(w>0)a+=ripple(u,.58,.0026)*saturate(w);
- return a;
+C col109(V q,V at,float small){
+ V s=(at+q)*small-.5;int2 a=int2(s);V f=s-a;
+ return lerp(lerp(plate.Load(int3(a,0)).rgb,plate.Load(int3(a+int2(1,0),0)).rgb,f.x),lerp(plate.Load(int3(a+int2(0,1),0)).rgb,plate.Load(int3(a+1,0)).rgb,f.x),f.y);
 }
-
-// Nine cut woodblock red maple leaves riding smoothly down the rushing river
-void streamLeaves(V q0,inout C c){
- [loop]for(int i=0;i<6;i++){
-  float s=frac(T*(.048+.010*frac(i*.37))+i*.167);
-  float lane=(rnd(V(i,5))*2.-1.)*.95;
-  V at=streamPos(s,lane);
-  float sc=.28+.78*pow(s,1.15);
-  V d=(q0-at)/sc;
-  [branch]if(abs(d.x)<56&&abs(d.y)<36){
-   // Avoid passing over the mossy boulders: foreground (1038,765), mid-right (1312,702), far-right (1585,770)
-   float rock=smoothstep(82,114,length((at-V(1038,765))*V(1.,1.45)))
-             *smoothstep(68,94,length((at-V(1312,702))*V(1.,1.35)))
-             *smoothstep(82,112,length((at-V(1585,770))*V(1.,1.25)));
-   float seen=smoothstep(.02,.10,s)*smoothstep(1.0,.90,s)*rock;
-   [branch]if(seen>.01){
-    int k=i%LEAFS;float4 a=LEAF_AT[k];
-    float rot=T*(.32+.28*frac(i*.41))*(i&1?1.:-1.)+i*1.9;
-    V rd=turn(d,rot);
-    float4 sh=part(rd+V(0,5)+a.zw*.5,a.xy,a.zw,DOWN);
-    c*=1.-.28*sh.a*seen;
-    float4 f=part(rd+a.zw*.5,a.xy,a.zw,DOWN);
-    C lc=lerp(ink(0xd2a494),f.rgb,.45+.55*smoothstep(0,.55,s));
-    c=lerp(c,lc,f.a*seen);
-   }
+// the painted water carried along the flow: two copies half a round apart, the lines kept at full strength
+C carried109(V w,V v,C base,float ph,float P,float small){
+ float a=frac(ph),b=frac(ph+.5),wa=1.-abs(2.*a-1.),wb=1.-wa;
+ V at=float4(WATER_).xy,hi=V(973,413);
+ C da=col109(clamp(w-v*((a-.5)*P),2.,hi),at,small)-base,db=col109(clamp(w-v*((b-.5)*P),2.,hi),at,small)-base;
+ return base+(da*wa+db*wb)/sqrt(wa*wa+wb*wb);
+}
+void stream(V q0,inout C c){
+ V w=q0-V(688,520);
+ uint W_,H_;plate.GetDimensions(W_,H_);float small=W_/1664.;
+ float cover;{V s_=(float4(WATER_).xy+w)*small-.5;int2 a_=int2(s_);V f_=s_-a_;a_.y+=(int)(DOWN*small+.5);cover=lerp(lerp(plate.Load(int3(a_,0)).g,plate.Load(int3(a_+int2(1,0),0)).g,f_.x),lerp(plate.Load(int3(a_+int2(0,1),0)).g,plate.Load(int3(a_+1,0)).g,f_.x),f_.y);}
+ [branch]if(cover<.01)return;
+ float4 fl=data109(w*.5,float4(FLOW_).xy,small);
+ V v=(fl.rg-.5)*200.;
+ float4 bs=data109(w*.25,float4(BASE_).xy,small);C base=bs.rgb;
+ float s=fl.b,t=fl.a*2.,valid=smoothstep(.15,.75,bs.a);
+ float fall=valid*smoothstep(.02,.2,t)*smoothstep(1.2,.9,t)*smoothstep(0.,.1,s)*smoothstep(1.,.9,s);
+ float wob=N(q0/73.);
+ C wc=carried109(w,v,base,T/2.1+wob,2.1,small);
+ [branch]if(fall>.003)wc=lerp(wc,carried109(w,v,base,T/.66+wob*.6,.66,small),fall);
+ C cream=ink(0xf4ecd8),deep=ink(0x52767c);
+ // foam lines that travel: round the rocks, off the feet of the falls, round the pools
+ float4 fm=data109(w*.5,float4(FOAM_).xy,small);
+ [branch]if(fm.a>.02){
+  float d=fm.r*12.,ph=atan2(fm.b-.5,fm.g-.5)/TAU,str=fm.a;
+  float along=frac(ph-T/2.6),len=.26+.42*str;
+  float shape=smoothstep(0.,.1,along)*smoothstep(len,len*.45,along);
+  float wide=(.35+1.15*str)*sqrt(shape);
+  float line_=smoothstep(wide+1.,wide-.3,d);
+  line_=max(line_,.8*smoothstep(wide*.45+.6,wide*.45-.5,abs(d-5.))*step(.62,str)*smoothstep(.1,.2,along));
+  float keep=(1.-fall)*saturate(str*2.2);
+  wc=lerp(wc,cream,line_*shape*(.42+.5*str)*keep);
+  wc=lerp(wc,deep,.30*smoothstep(1.6,.4,abs(d-wide-2.6))*shape*keep*str);
+ }
+ [branch]if(t>.01&&valid>.01){
+  // water over the lip: long strokes that start slow and fall ever faster
+  float side=smoothstep(0.,.09,s)*smoothstep(1.,.91,s);
+  [branch]if(t<1.15){
+   float lane=s*10.+.45*sin(t*3.1+s*9.);
+   float k=floor(lane),r=rnd(V(k,3)),across=abs(frac(lane)-.5);
+   float along=frac(sqrt(t+.12)*1.9-T*(1.8+.45*r)+r*7.);
+   float shape=smoothstep(0.,.25,along)*smoothstep(.92,.55,along);
+   float wide=(.09+.2*frac(r*5.3))*sqrt(shape);
+   wc=lerp(wc,cream,smoothstep(wide+.09,wide-.05,across)*shape*side*valid*smoothstep(0.,.14,t)*smoothstep(1.15,.85,t)*.8);
+   float a2=frac(along+.5);
+   wc=lerp(wc,deep,smoothstep(.14,.04,abs(frac(lane+.5)-.5))*smoothstep(0.,.3,a2)*smoothstep(.8,.4,a2)*side*valid*smoothstep(.05,.3,t)*smoothstep(.95,.6,t)*.42);
+  }
+  // at the foot it breaks into drops and clots of foam that drift off and shrink
+  [branch]if(t>.8&&t<1.95){
+   float life_=valid*smoothstep(.8,1.05,t)*smoothstep(1.95,1.05,t)*smoothstep(-.02,.14,s)*smoothstep(1.02,.86,s);
+   V g=V(s*11.+.45*sin(t*9.+s*23.),t*8.-T*3.4+.4*sin(s*31.));
+   float r=rnd(floor(g));V f=frac(g)-.5-(V(r,frac(r*7.7))-.5)*.34;
+   float rad=(.16+.26*frac(r*13.))*saturate(life_*1.5)*step(.55,r)*.85;
+   float d=length(f*V(.62,1.15));
+   wc=lerp(wc,deep,smoothstep(rad+.17,rad+.04,d)*step(.01,rad)*.30*life_);
+   wc=lerp(wc,cream,smoothstep(rad+.07,rad-.07,d)*step(.01,rad)*.95);
   }
  }
+ c=lerp(c,wc,cover);
 }
+
+// Maple leaves that the same flow carries: they keep to the water, shrink far away and turn slowly
+void streamLeaves(V q0,inout C c){
+ // only find the leaf that lies here; it is drawn once, outside the round (drawing inside it cost far more)
+ V here=0;float sc=0,who=-1,seen=0;
+ [loop]for(int i=0;i<8;i++){
+  float s=frac(T/40.+i*.125);
+  float f=s*(ROUTEN-1);int k0=(i%4)*ROUTEN+(int)f;
+  V at=lerp(ROUTE[k0],ROUTE[k0+1],frac(f))+V(4.*sin(T*.7+i*2.3),1.6*sin(T*1.1+i*4.));
+  float g=lerp(.20,.90,saturate((at.y-540.)/370.));
+  V d=(q0-at)/g;
+  if(abs(d.x)<52&&abs(d.y)<44){here=d;sc=g;who=i;seen=smoothstep(.0,.025,s);}
+ }
+ [branch]if(who>=0){
+  int i=who;float4 a=LEAF_AT[i%LEAFS];
+  float rot=T*(.16+.07*frac(i*.37))*(i&1?1.:-1.)+i*1.9+.25*sin(T*.5+i);
+  V flat_=V(here.x,here.y*1.22);
+  float4 sh=part(turn(flat_-V(2,5),rot)+a.zw*.5,a.xy,a.zw,DOWN);
+  c=lerp(c,ink(0x2f4c55),.38*sh.a*seen);
+  float4 l=part(turn(flat_,rot)+a.zw*.5,a.xy,a.zw,DOWN);
+  c=lerp(c,lerp(ink(0xd2a494),l.rgb,.4+.6*smoothstep(.2,.75,sc)),l.a*seen);
+ }
+}
+
+V move(V u){return u*0;}
 
 // Gust-driven bursts of falling maple leaves (grouped irregularly!) + two leaves landing & resting on the veranda boards!
 void fallingLeaves(V q0,inout C c){
@@ -207,26 +271,11 @@ C life(V u,V p,C c){
  float hills=smoothstep(.24,.36,u.y)*smoothstep(.62,.50,u.y)*smoothstep(.55,.66,u.x);
  [branch]if(hills>0)PAINT(ink(0xf6e3bf),.48*hills*smoothstep(.40,.72,mist(p*V(2.1,8)+V(T*.028,0))));
 
- // 2. Seamless continuous whitewater cascades (crisp downward foam threads across ALL steps!)
- float white=smoothstep(.36,.72,light(c))*smoothstep(.16,.0,c.r-c.b);
- float fallMain=zone(u,V(.875,.790),V(.088,.098));
- float fallMid=zone(u,V(.755,.755),V(.070,.080));
- float fallFar=zone(u,V(.855,.655),V(.095,.068));
- float falls=saturate(fallMain+fallMid+fallFar);
- float river=smoothstep(.56,.62,u.y)*smoothstep(.44,.52,u.x);
- [branch]if(falls>0){
-  // Crisp bright vertical foam threads running down without break across x 1180..1520, y 640..780
-  float streak=(N(V(u.x*230,u.y*13-T*3.8))*.60+N(V(u.x*460,u.y*24-T*5.4))*.40)-.42;
-  c+=white*falls*.95*streak;
-  float spray=glow((u-V(.865,.838))*V(1.3,3.2),.065)
-             +.88*glow((u-V(.742,.795))*V(1.4,3.2),.052)
-             +.70*glow((u-V(.845,.692))*V(1.4,3.4),.046);
-  PAINT(ink(0xf6f0e6),.50*spray*(.50+.50*N(V(u.x*42+T*.7,u.y*28+T*1.0))));
- }
- [branch]if(river>0)c+=white*river*(1.-falls)*.40*(N(V(u.x*36+T*1.2+4.*u.y,u.y*85))-.44);
+ // 2. The stream flows: painted water carried along, falls, foam born at their feet
+ [branch]if(q0.x>690&&q0.x<1661&&q0.y>522&&q0.y<933)stream(q0,c);
 
- // 3. Floating painted red maple leaves riding smoothly down the river over both falls!
- [branch]if(q0.y>585&&q0.x>720)streamLeaves(q0,c);
+ // 3. Red maple leaves carried by it
+ [branch]if(q0.y>505&&q0.x>690)streamLeaves(q0,c);
 
  // 4. Distant maple foliage across BOTH sides of the river (7 parts -> LEAVES)
  [branch]if(q0.y>380&&q0.y<620&&q0.x>785){LEAVES(MIDMAPLE,q0,.048,.28+.7*blow,V(0,0))}

@@ -1,7 +1,7 @@
 // name: Star Shepherd
 // shelves: Adventure, Calm, Space
 // day: Night
-// effort: 208
+// effort: 201
 // colours: 101c38 fff3dc ffc765 d9673c
 // night: yes
 // dial: 0
@@ -39,30 +39,48 @@ void falls(V p,int i,float sky,inout C c){
  c+=C(1,.88,.60)*sky*tail*step(.86,s)*smoothstep(.030,.004,abs(side))*glow(w,.26)*(.4+.6*sin(T*9+s*90))*smoothstep(2.6,1.4,t);
  V d=V(back,side);c+=C(1,.93,.74)*sky*out_*(1.1*glow(d,.0055)+.42*glow(d,.022)+.55*exp(-abs(d.x)*70)*exp(-abs(d.y)*900)+.55*exp(-abs(d.y)*70)*exp(-abs(d.x)*900));
 }
-/// Dream sheep of star dust that leap over the sky one after another, for whoever counts them
-void dream(V p,float sky,inout C c){
- [branch]if(p.y>.46||p.y<.08)return;
- [unroll]for(int i=0;i<3;i++){
-  float way=frac(T/54.+i/3.),x=lerp(-1.02,1.05,way),hop=way*9+i*.31,f=frac(hop),j=4*f*(1-f);
-  V at=V(x,.372-.150*j),d=(p-at)/2.1;[branch]if(dot(d,d)<.0070){
-   d=turn(d,.75*(f-.5));float fade=smoothstep(0,.05,way)*smoothstep(1,.95,way);
-   // Fleece, head, ear, tail; legs drawn up in the leap
-   float s=min(min(length(d-V(-.012,.001))-.0125,length(d-V(.001,-.004))-.0135),min(length(d-V(.012,.001))-.0120,length(d-V(0,.004))-.0130));
-   s-=.0030*abs(sin(atan2(d.y,d.x*.8)*5.5))-.0014;
-   float head=length((d-V(.0265,-.0055))/V(1,.76))-.0082,ear=length((turn(d-V(.0205,-.0105),.7))/V(1,.45))-.0052,lift=.5+.5*j;
-   float g=lerp(-.0035,.0105,lift),legs=1;
-   [unroll]for(int k=0;k<4;k++){V A=V(k<2?-.014+k*.006:.006+(k-2)*.006,.010),B=A+V(k<2?-g-.001*k:g+.001*k,.0125-.003*lift),e=B-A;legs=min(legs,length(d-A-e*saturate(dot(d-A,e)/dot(e,e)))-.0019);}
-   float all=min(s,min(min(head,ear),legs));
-   // Drawn with a line of light; stars twinkle in the fleece
-   float in_=smoothstep(.0006,-.0006,all),line_=exp(-abs(s)*1100)*step(0,min(head,ear)+.0004)+exp(-abs(min(head,ear))*1300)+exp(-abs(legs)*1500)*step(-.0006,s);
-   V w=d*V(105,120);w.x+=.5*(floor(w.y)-2*floor(w.y*.5));w=frac(w)-V(.5,.35);float curl=exp(-abs(length(w)-.36)*16)*smoothstep(-.1,.15,w.y)*smoothstep(-.0015,-.0035,s)*step(0,min(head,ear));
-   c=lerp(c,ink(0x2a3558),in_*.45*sky*fade);
-   c+=sky*fade*(C(1,.86,.55)*(min(line_,1)*.78+in_*.10+curl*.32)+C(1,.85,.55)*.12*glow(d,.030)+C(1,.95,.8)*in_*.9*stars(p*2.4+i));
+//SIGNS
+static const float3 STAR[119]={float3(491.4,93.0,1.45),float3(716.6,179.8,2.25),float3(782.6,240.3,1.95),float3(788.6,275.0,1.30),float3(60.2,49.1,2.40),float3(237.3,121.7,1.50),float3(256.4,136.8,1.35),float3(269.3,156.4,1.45),float3(245.0,158.8,1.55),float3(224.0,155.8,2.80),float3(47.6,139.1,1.75),float3(328.1,180.6,1.55),float3(424.5,192.4,1.40),float3(432.4,198.9,1.45),float3(1019.7,28.5,2.45),float3(1101.6,53.3,1.25),float3(1196.3,130.7,1.75),float3(1269.3,170.3,1.80),float3(1297.5,170.3,1.60),float3(982.5,86.8,2.70),float3(1070.3,178.3,1.50),float3(1125.9,199.6,1.35),float3(1217.9,262.6,2.30),float3(1077.4,260.5,1.45),float3(1191.5,315.5,1.55),float3(985.4,141.7,1.45),float3(804.9,26.5,1.25),float3(817.7,143.9,1.25),float3(812.4,197.3,1.30),float3(759.6,298.5,1.25),float3(920.4,341.5,1.50),float3(1618.5,161.4,1.75),float3(1598.5,133.9,1.30),float3(1529.2,165.7,1.55),float3(1519.6,209.6,2.25),float3(1556.3,247.4,1.50),float3(1553.3,306.1,2.55),float3(1362.8,201.2,1.95),float3(1261.5,274.2,2.20),float3(1362.5,263.7,1.60),float3(807.7,130.4,1.45),float3(749.7,164.5,1.30),float3(704.7,181.0,1.90),float3(666.0,145.9,1.55),float3(638.3,84.2,1.85),float3(651.6,228.8,1.25),float3(629.2,283.8,2.75),float3(589.8,197.8,1.55),float3(528.3,191.8,1.25),float3(432.3,209.0,1.40),float3(511.2,262.8,1.25),float3(452.8,272.2,1.30),float3(1176.0,254.1,1.60),float3(1220.5,121.0,1.88),float3(1132.5,25.0,1.95),float3(1070.0,103.0,1.30),float3(1064.9,295.4,1.45),float3(1059.5,319.0,1.40),float3(101.5,29.2,1.95),float3(121.4,42.2,2.10),float3(139.6,63.1,1.80),float3(107.3,81.5,1.80),float3(100.2,94.8,2.75),float3(99.9,112.6,1.85),float3(109.0,165.3,2.10),float3(124.3,190.9,1.75),float3(140.6,221.2,1.45),float3(121.2,243.9,1.60),float3(86.5,266.8,2.30),float3(59.4,258.4,1.75),float3(61.1,246.4,2.05),float3(64.0,225.4,2.45),float3(679.4,210.9,1.75),float3(620.1,200.4,1.90),float3(607.7,281.5,2.35),float3(592.9,121.8,1.85),float3(523.8,149.8,1.65),float3(486.3,137.5,2.25),float3(440.6,161.9,1.60),float3(457.5,201.3,1.95),float3(648.4,44.0,1.35),float3(633.2,324.0,1.70),float3(1070.0,56.5,1.45),float3(1057.2,92.5,1.70),float3(961.8,261.0,1.25),float3(939.9,287.5,1.25),float3(807.6,215.1,1.40),float3(730.0,114.2,1.85),float3(756.5,122.7,1.40),float3(824.2,125.4,1.25),float3(886.3,131.8,1.25),float3(1464.5,192.3,1.35),float3(1367.0,157.3,1.80),float3(1291.1,110.4,1.80),float3(1255.9,120.0,1.35),float3(1239.9,107.8,1.40),float3(1225.5,108.7,1.25),float3(1247.9,95.3,1.25),float3(1266.5,177.0,1.25),float3(1187.2,175.2,1.40),float3(1139.0,161.6,1.25),float3(1135.5,188.7,1.25),float3(1193.8,228.8,1.25),float3(1182.6,248.7,1.60),float3(88.8,24.9,1.25),float3(98.8,69.4,1.25),float3(87.9,153.1,1.45),float3(76.7,210.4,1.25),float3(60.8,271.1,1.35),float3(93.9,236.7,1.25),float3(114.0,224.5,1.25),float3(162.3,193.6,1.25),float3(190.8,187.0,1.25),float3(288.4,161.6,1.25),float3(329.0,159.1,1.25),float3(350.3,145.7,1.25),float3(379.2,163.2,1.40),float3(365.4,185.2,1.25),float3(334.7,190.7,1.25)};
+static const int2 LINE[119]={int2(0,1),int2(1,2),int2(2,3),int2(4,5),int2(5,6),int2(6,7),int2(7,8),int2(8,9),int2(9,10),int2(7,11),int2(11,12),int2(12,13),int2(14,15),int2(15,16),int2(16,17),int2(17,18),int2(14,19),int2(19,20),int2(20,21),int2(21,22),int2(20,23),int2(23,24),int2(19,25),int2(26,27),int2(27,28),int2(28,29),int2(28,30),int2(31,32),int2(32,33),int2(33,34),int2(34,35),int2(35,36),int2(34,37),int2(37,38),int2(38,39),int2(39,36),int2(37,39),int2(40,41),int2(41,42),int2(42,43),int2(43,44),int2(42,45),int2(45,46),int2(46,47),int2(47,43),int2(47,48),int2(48,49),int2(46,50),int2(50,51),int2(52,53),int2(53,54),int2(54,55),int2(55,53),int2(55,56),int2(56,57),int2(58,59),int2(59,60),int2(59,61),int2(61,62),int2(62,63),int2(63,64),int2(64,65),int2(65,66),int2(66,67),int2(67,68),int2(68,69),int2(69,70),int2(70,71),int2(81,74),int2(74,72),int2(72,73),int2(73,74),int2(74,79),int2(79,76),int2(76,73),int2(73,75),int2(75,76),int2(76,77),int2(77,78),int2(78,79),int2(75,80),int2(82,83),int2(83,84),int2(84,85),int2(85,86),int2(86,87),int2(87,88),int2(88,89),int2(89,90),int2(90,83),int2(91,92),int2(92,93),int2(93,94),int2(94,95),int2(95,96),int2(95,97),int2(93,98),int2(98,99),int2(99,100),int2(100,101),int2(99,103),int2(99,102),int2(102,103),int2(104,105),int2(105,106),int2(106,107),int2(107,108),int2(108,109),int2(109,110),int2(110,111),int2(111,112),int2(112,113),int2(113,114),int2(114,115),int2(115,116),int2(116,117),int2(117,118),int2(118,114),int2(104,106)};
+static const int STARS_OF[13]={0,4,14,26,31,40,52,58,72,82,91,104,119};
+static const int LINES_OF[13]={0,3,12,23,27,37,49,55,68,81,90,103,119};
+static const float4 BOX[12]={float4(461,63,819,305),float4(18,19,462,229),float4(952,-1,1328,345),float4(730,-3,950,371),float4(1232,104,1648,336),float4(402,54,838,314),float4(1029,-5,1251,349),float4(29,-1,171,297),float4(411,14,709,354),float4(700,26,1100,318),float4(1106,65,1494,279),float4(31,-5,409,301)};
+//END SIGNS
+/// One sign of the zodiac, `age` seconds after its stars begin to wake: they brighten, fine broken lines draw themselves from star to
+/// star with a light that travels along them, then the lines fade and the stars settle back into the sky
+void sign136(V q,int k,float age,float sky,inout C c){
+ float4 box=BOX[k];
+ [branch]if(age>10.||any(q<box.xy)||any(q>box.zw))return;
+ int s0=STARS_OF[k],s1=STARS_OF[k+1],l0=LINES_OF[k],l1=LINES_OF[k+1];float n=l1-l0;
+ float drawn=saturate((age-1.1)/3.6)*n,fade=smoothstep(8.6,7.0,age),line_=0,haze=0,tip=0,grain=.80+.40*N(q*.33);
+ [loop]for(int i=l0;i<l1;i++){
+  float h0=i-l0,g=saturate(drawn-h0);
+  V A=STAR[LINE[i].x].xy,B=STAR[LINE[i].y].xy,e=B-A;float len=length(e),gap=min(9.,.24*len);V D=e/len;
+  V d=q-A;float x=dot(d,D),y=dot(d,V(-D.y,D.x)),reach=gap+(len-2*gap)*g,h=clamp(x,gap,reach),off=length(V(x-h,y));
+  // Far from this line there is nothing to add
+  [branch]if(g>0&&off<34){
+   float along=(h0+saturate((h-gap)/(len-2*gap)))/n,w=frac(age*.30-along*.9+.15)-.5,lit=exp(-w*w*30);
+   // Fine as a hair: thinner towards the stars, with a little grain of the paper
+   float ends=smoothstep(gap-2,gap+16,x)*smoothstep(len-gap+2,len-gap-16,x);
+   line_=max(line_,(exp(-off*off*(1.30-.55*lit))*(.36+.30*ends+.45*lit)*grain+exp(-off*.40)*(.03+.15*lit))*(g<1?1:.72+.28*ends));
+   haze=max(haze,exp(-off*.075)-.078);
+   if(g<1)tip+=glow(d-D*reach,2.6)+.3*glow(d-D*reach,9);
   }
-  // Star dust where it pushed off
-  V l=p-V(lerp(-1.02,1.05,(floor(hop)-i*.31)/9),.425);
-  c+=C(1,.88,.6)*sky*.45*glow(l*V(.6,1.6),.018)*smoothstep(.45,0,f)*(.4+N(p*300+T));
  }
+ float wake=smoothstep(1.0,4.5,age)*fade;
+ c+=sky*(C(1,.83,.55)*(.88*line_*fade+1.05*tip*fade)+C(.55,.62,.95)*.050*haze*wake);
+ float light_=0;C tint=0;
+ [loop]for(int i=s0;i<s1;i++){
+  float3 s=STAR[i];V d=q-s.xy;
+  [branch]if(dot(d,d)<900){
+   float m=i-s0,on=smoothstep(.09*m,.09*m+1.1,age)*smoothstep(9.9,7.9,age),tw=.90+.10*sin(T*(1.3+.37*frac(m*.618))+i*2.4),r=s.z;
+   float v=glow(d,r*1.10)*1.15+glow(d,r*3.4)*.20;
+   // The brightest have four fine rays, as the painted ones do
+   if(r>1.75){V a=abs(d);v+=saturate((r-1.75)*1.4)*.65*(exp(-a.y*a.y*1.3-a.x*a.x/(r*r*14))+exp(-a.x*a.x*1.3-a.y*a.y/(r*r*20)));}
+   light_+=v*on*tw;
+  }
+ }
+ c+=sky*light_*1.33*C(1,.80,.46);
 }
 V move(V u){
  V q=u*V(1664,936);
@@ -87,7 +105,9 @@ C life(V u,V p,C c){
  float t=frac(T/60)*60;
  float sky=smoothstep(.45,.36,u.y+.04*u.x);
  c+=C(.92,.94,1)*.80*(stars(p*1.05)+.7*stars(p*1.9+7))*sky;
- dream(p,sky*smoothstep(.22,.46,u.x),c);
+ // A new sign every five seconds, all twelve in a minute; the one before is still fading
+ {float k=t/5;int now=(int)k;float age=frac(k)*5;
+  sign136(q,now%12,age,sky,c);sign136(q,(now+11)%12,age+5,sky,c);}
  [unroll]for(int i=0;i<3;i++)falls(p,i,sky,c);
  C warm=C(1,.66,.26);
  c+=warm*(.30*glow(q-V(325,677),20)*flame(3,.6)+.16*glow(q-V(461,614),31)*flame(5,.7)+.15*glow(q-V(519,564),25)*flame(7,.65)+.13*glow(q-V(753,611),19)*flame(8,.55)+.12*glow(q-V(668,575),24)*flame(2,.5));
