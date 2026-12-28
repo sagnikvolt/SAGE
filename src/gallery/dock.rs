@@ -105,7 +105,7 @@ impl App {
             Item::Shown => ("\u{E7F4}", "On desktop", "Show the widgets on your desktop"),
             Item::Size => ("\u{E8E9}", "Size", "How big the widgets are"),
             Item::Hours => ("\u{E823}", "Clock", "How the time is written"),
-            Item::Settings => ("\u{E713}", "Settings", "Battery, start-up and more"),
+            Item::Settings => ("\u{E713}", "Settings", "Battery, start-up and reset"),
         }
     }
 
@@ -450,7 +450,7 @@ impl App {
         let (labels, at, each, advice) = self.dock_choice(item);
         let choices = each * labels.len() as f32 + 6.0;
         let wide = if settings || auto { 316.0 } else { choices.max(advice.iter().map(|a| self.wide_of(a, &self.fonts.body)).fold(0.0, f32::max) + 2.0) + 32.0 };
-        let high = if settings { 238.0 } else if auto { 222.0 } else { 116.0 };
+        let high = if settings { 309.0 } else if auto { 222.0 } else { 116.0 };
         let left = (middle - wide / 2.0).clamp(10.0, (width - wide - 10.0).max(10.0));
         let r = rect(left, top - high - 18.0, wide, high);
         self.dock.bubble = D2D_RECT_F { bottom: top, ..r };
@@ -544,6 +544,14 @@ impl App {
             }
         } else {
             self.text("The Microsoft Store keeps SAGE up to date.", &self.fonts.body, rect(x, line(2), wide, 34.0), MUTED);
+        }
+        let y = r.bottom - 142.0;
+        self.fill(rect(x, y, wide, 1.0), 0.5, 0xFFFFFF, 0.12);
+        self.text("Wallpaper stuck?", &self.fonts.label, rect(x, y + 15.0, wide - 118.0, 20.0), TEXT);
+        self.text("Widgets and notes stay.", &self.fonts.small, rect(x, y + 35.0, wide - 118.0, 18.0), MUTED);
+        if self.button(rect(r.right - 17.0 - 108.0, y + 17.0, 108.0, 36.0), "Reset", "\u{E72C}", false) && open {
+            self.reset();
+            self.dock.open = None;
         }
         self.fill(rect(x, r.bottom - 71.0, wide, 1.0), 0.5, 0xFFFFFF, 0.12);
         let half = (wide - 10.0) / 2.0;

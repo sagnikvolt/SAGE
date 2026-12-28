@@ -11,18 +11,30 @@ pub const SHELVES: [(&str, &[&str]); 7] = [
     ("Adventure", &["Sunday Balloons", "Wish Festival", "Sheep War", "Wanderer", "Sentinel", "Blockbound", "Midnight Pursuit", "Pixel Quest", "Thousand Sunny", "Crowfall", "Night Train", "Sky Isles"]),
     ("City lights", &["Catnap", "Cafe Apricot", "Canal Glass", "Blue Roofs", "Neon Drive", "Night Train", "Rainy Window", "Midnight Pursuit"]),
 ];
-/// The best looking first: ten judges voted on pictures without names, each alone and in an order of their own.
-const ORDER: [&str; 50] = [
-    "Catnap", "Wish Festival", "Canal Glass", "Matcha Valley", "Wisteria Rain",
-    "Cafe Apricot", "Sakura", "Olive Summer", "Galaxy", "Cloud Cradle",
-    "Gold Eclipse", "Wild Oats", "Malachite", "Snowfall", "Konoha Sunset",
-    "Crowfall", "Aurora", "Moonlit Sea", "Perseid", "Opal Orbit",
-    "Moonlit Forest", "Fireflies", "Neon Drive", "Glacier Milk", "Sunday Balloons",
-    "Lotus Hour", "Sunset", "Gull Point", "Reef", "Saffron Dunes",
-    "Night Train", "Daisy Chain", "Sky Isles", "Thousand Sunny", "Poppy Diary",
-    "Starwhale", "Wanderer", "Sentinel", "Cosmos", "Silk",
-    "Rose Organza", "Rainy Window", "Pearl Bath", "Blue Roofs", "Blockbound",
-    "Midnight Pursuit", "Papillon", "Porcelain", "Pixel Quest", "Sheep War",
+/// The best looking first: three judges marked 100 pictures without names, each alone, twice and in orders of their own.
+/// The five of the personal build were not voted on: they come last.
+const ORDER: &[&str] = &[
+    "Greenhouse Nap", "Jellyfish Ballroom", "Bookshop Rain", "Sky Isles", "Lantern River",
+    "Starwhale", "Catnap", "Library Loft", "Balcony Stars", "Potion Kitchen",
+    "Koi Dream", "Maple Tea House", "Moon Garden", "Wish Festival", "Swan Lake",
+    "Glass Garden", "Lavender Evening", "First Snow", "Umbrella Street", "Butterfly Grove",
+    "Ice Palace", "Coral Lagoon", "Summer Hill", "Winter Cabin", "Ribbon Aurora",
+    "Star Shepherd", "Study Rain", "Tulip Mill", "Canal Glass", "Rooftop Dusk",
+    "Crystal Cave", "Seaside Window", "Wisteria Rain", "Papercut Moon", "Gull Point",
+    "Carousel Night", "Night Train", "Blue Roofs", "Kitten Cafe", "Peony Vanity",
+    "Bunny Meadow", "Cafe Apricot", "Mushroom Village", "Zodiac Sky", "Matcha Valley",
+    "Snow Spring", "Origami Cranes", "Hydrangea Steps", "Cherry Tram", "Cloud Train",
+    "Flower Boat", "Ink Koi", "Stained Rose", "Rose Carriage", "Ballet Morning",
+    "Moon Phases", "Stitched Meadow", "Olive Summer", "Kintsugi", "Strawberry Picnic",
+    "Sunflower Road", "Watercolour Bloom", "Poppy Diary", "Saffron Dunes", "Desert Stars",
+    "Daisy Chain", "Wild Oats", "Papillon", "Lace Mandala", "Pearl Bath",
+    "Liquid Pearl", "Gold Eclipse", "Marble Tide", "Sakura", "Cloud Cradle",
+    "Glacier Milk", "Blush Bokeh", "Malachite", "Sunday Balloons", "Perseid",
+    "Moonlit Sea", "Rose Organza", "Opal Orbit", "Aurora", "Galaxy",
+    "Snowfall", "Neon Drive", "Rainy Window", "Wanderer", "Fireflies",
+    "Blockbound", "Lotus Hour", "Cosmos", "Reef", "Sunset",
+    "Midnight Pursuit", "Sentinel", "Silk", "Porcelain", "Sheep War",
+    "Konoha Sunset", "Crowfall", "Moonlit Forest", "Thousand Sunny", "Pixel Quest",
 ];
 /// The wallpapers of this build in that order. New ones, on which nobody voted yet, come last.
 static BEST: std::sync::LazyLock<Vec<usize>> = std::sync::LazyLock::new(|| {
@@ -43,39 +55,39 @@ pub const HIGH: f32 = 46.0;
 const EFFORT: [(&str, u32); 50] = [
     ("Aurora", 234), ("Silk", 209), ("Sunset", 97), ("Rainy Window", 123), ("Galaxy", 205), ("Moonlit Sea", 117), ("Snowfall", 272),
     ("Fireflies", 342), ("Neon Drive", 36), ("Sakura", 412), ("Cosmos", 161), ("Pixel Quest", 83), ("Sheep War", 311), ("Reef", 212),
-    ("Night Train", 179), ("Wanderer", 233), ("Sentinel", 148), ("Sky Isles", 271), ("Thousand Sunny", 46), ("Konoha Sunset", 33),
+    ("Night Train", 161), ("Wanderer", 233), ("Sentinel", 148), ("Sky Isles", 331), ("Thousand Sunny", 46), ("Konoha Sunset", 33),
     ("Moonlit Forest", 184), ("Blockbound", 86), ("Midnight Pursuit", 103), ("Crowfall", 134),
     ("Glacier Milk", 456),
-    ("Saffron Dunes", 387),
-    ("Gull Point", 392),
+    ("Saffron Dunes", 196),
+    ("Gull Point", 171),
     ("Matcha Valley", 99),
     ("Sunday Balloons", 344),
     ("Olive Summer", 92),
-    ("Poppy Diary", 187),
+    ("Poppy Diary", 150),
     ("Wisteria Rain", 222),
     ("Lotus Hour", 306),
-    ("Daisy Chain", 187),
+    ("Daisy Chain", 183),
     ("Wild Oats", 85),
-    ("Catnap", 49),
+    ("Catnap", 113),
     ("Cafe Apricot", 42),
     ("Canal Glass", 41),
-    ("Blue Roofs", 123),
-    ("Wish Festival", 128),
+    ("Blue Roofs", 199),
+    ("Wish Festival", 163),
     ("Opal Orbit", 138),
     ("Cloud Cradle", 256),
-    ("Starwhale", 134),
+    ("Starwhale", 211),
     ("Gold Eclipse", 141),
     ("Perseid", 213),
     ("Porcelain", 99),
     ("Rose Organza", 66),
-    ("Pearl Bath", 154),
+    ("Pearl Bath", 186),
     ("Malachite", 108),
-    ("Papillon", 208),
+    ("Papillon", 210),
 ];
 
 /// 0 for little work, 1 for some, 2 for the most.
 pub fn effort(scene: usize) -> usize {
-    match EFFORT.iter().find(|e| e.0 == SCENES[scene].0).map_or(200, |e| e.1) {
+    match EFFORT.iter().find(|e| e.0 == SCENES[scene].0).map_or(crate::more(scene).map_or(200, |m| m.effort), |e| e.1) {
         ..=130 => 0,
         ..=250 => 1,
         _ => 2,
@@ -84,13 +96,17 @@ pub fn effort(scene: usize) -> usize {
 pub const POWER: [&str; 3] = ["Low power", "Medium power", "High power"];
 pub const POWER_LONG: [&str; 3] = ["Uses very little power", "Uses a little power", "Uses the most power, best when plugged in"];
 
+fn lies_on(scene: usize, shelf: usize) -> bool {
+    SHELVES[shelf].1.contains(&SCENES[scene].0) || crate::more(scene).is_some_and(|m| m.shelves.contains(&SHELVES[shelf].0))
+}
+
 impl App {
     /// The wallpapers that are shown, the best looking first.
     pub(super) fn on_shelf(&self) -> Vec<usize> {
         BEST.iter().copied().filter(|&scene| match self.shelf {
             0 => true,
             LIKED => self.settings.liked >> scene & 1 != 0,
-            shelf => SHELVES[shelf].1.contains(&SCENES[scene].0),
+            shelf => lies_on(scene, shelf),
         }).collect()
     }
 
@@ -168,13 +184,19 @@ mod tests {
 
     #[test]
     fn every_wallpaper_is_somewhere() {
-        for (name, _) in SCENES {
-            assert!(SHELVES.iter().any(|s| s.1.contains(&name)), "{name} is in no collection");
-            assert_eq!(ORDER.iter().filter(|&&o| o == name).count(), 1, "{name} has no place in the order, or two");
-            assert!(EFFORT.iter().any(|e| e.0 == name), "{name} was not measured");
+        for (scene, (name, _)) in SCENES.iter().enumerate() {
+            assert!((2..SHELVES.len()).any(|shelf| lies_on(scene, shelf)), "{name} is in no collection");
+            let voted = ORDER.iter().filter(|&o| o == name).count();
+            assert!(voted == 1, "{name} has no place in the order, or two");
+            assert!(EFFORT.iter().any(|e| e.0 == *name) || crate::more(scene).is_some(), "{name} was not measured");
+            assert_eq!(SCENES.iter().filter(|s| s.0 == *name).count(), 1, "two are called {name}");
         }
-        for (name, scenes) in &SHELVES[2..] {
-            assert!(scenes.iter().filter(|s| SCENES.iter().any(|x| x.0 == **s)).count() >= 2, "{name} is nearly empty");
+        for m in crate::MORE {
+            assert!(m.shelves.iter().all(|s| SHELVES[2..].iter().any(|x| x.0 == *s)), "{}: no such collection", m.name);
+            assert!(m.day.iter().all(|d| crate::day::PARTS.iter().any(|p| p.name == *d)), "{}: no such part of the day", m.name);
+        }
+        for shelf in 2..SHELVES.len() {
+            assert!((0..SCENES.len()).filter(|&s| lies_on(s, shelf)).count() >= 2, "{} is nearly empty", SHELVES[shelf].0);
         }
         for level in 0..3 {
             assert!((0..SCENES.len()).any(|s| effort(s) == level));

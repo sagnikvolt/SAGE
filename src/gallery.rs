@@ -51,8 +51,10 @@ const SCENE_SECONDS: f32 = 1.0 / 30.0;
 
 /// What the wallpaper says about itself, and what else is read again from time to time.
 struct Answer {
-    /// Everything, the bars, the places, the widgets, the upper scenes. 0 is no answer.
-    said: [isize; 5],
+    /// Everything, whether it follows the day, the places, the widgets. 0 is no answer.
+    said: [isize; 4],
+    /// The usage bars and the favourites.
+    masks: [isize; crate::MASKS],
     /// More about each kind of widget, if that changed.
     kinds: Vec<isize>,
     known: update::Known,
@@ -70,9 +72,10 @@ impl Answer {
             }
             reply as isize
         };
-        let said = [0, 1, 2, 3, 4].map(ask);
+        let said = [0, 1, 2, 3].map(ask);
+        let masks = std::array::from_fn(|i| ask(shell::ASK_MASK + i));
         let kinds = if said[3] != 0 && said[3] != more { (0..widgets::ALL).map(|kind| ask(shell::ASK_KIND + kind)).collect() } else { Vec::new() };
-        Answer { said, kinds, known: update::Known::load(), autostart: shell::autostart() }
+        Answer { said, masks, kinds, known: update::Known::load(), autostart: shell::autostart() }
     }
 }
 
@@ -390,7 +393,7 @@ struct App {
 
     tab: Tab,
     tab_age: f32,
-    visible: u64, // the scenes that cards show
+    visible: u128, // the scenes that cards show
     clocks: Clocks,
     /// The clock on the large view, and where its middle is and how solid.
     front: Show,
@@ -669,8 +672,25 @@ impl App {
             self.running = true;
             return;
         }
-        shell::launch(Some(shell::BACKGROUND));
+        if self.engine().is_some() {
+            shell::reset(); // it is there, but does not answer
+        } else {
+            shell::launch(Some(shell::BACKGROUND));
+        }
         self.starting = Some(Instant::now());
+    }
+
+    /// Closes the wallpaper, however stuck it is, and starts it again.
+    fn reset(&mut self) {
+        self.answer = None; // the old one may never give it
+        self.settings.paused = false;
+        self.running = false;
+        self.starting = Some(Instant::now());
+        self.next_query = Instant::now() + Duration::from_millis(400);
+        if cfg!(test) {
+            return self.start();
+        }
+        shell::reset();
     }
 
     /// Asks the wallpaper how things are, on another thread: it may be busy drawing, and clicks must not wait for that.
@@ -701,7 +721,7 @@ impl App {
         if self.news.looking.is_none() {
             self.news.known = answer.known; // the wallpaper looks as well
         }
-        let [reply, bars, spots, _, upper] = answer.said;
+        let [reply, bars, spots, _] = answer.said;
         self.running = reply != 0;
         if self.running {
             let old = self.settings;
@@ -710,8 +730,8 @@ impl App {
             (1..widgets::ALL).for_each(|kind| new.spots[kind] = old.spots[kind]);
             if bars >= 1 {
                 new.unpack_bars(bars);
-                new.unpack_upper(upper);
             }
+            answer.masks.iter().enumerate().for_each(|(i, &v)| new.unpack_mask(i, v));
             if spots != 0 {
                 new.unpack_spots(spots);
             }
@@ -724,7 +744,7 @@ impl App {
         if !self.running && crate::desk::held().timer.over_now() {
             crate::desk::change(|d| { d.timer.over(crate::desk::now()); }); // otherwise the wallpaper does it, and says so
         }
-        self.starting = self.starting.filter(|t| t.elapsed() < Duration::from_secs(5));
+        self.starting = self.starting.filter(|t| t.elapsed() < Duration::from_secs(8));
         self.autostart = answer.autostart;
     }
 

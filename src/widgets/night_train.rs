@@ -1,7 +1,7 @@
 //! Night Train: the departure board of a small station. Its letters turn over when the minute changes.
 use super::{prelude::*, skin};
 
-pub const FACE: Face = Face { clock, usage, battery, places: [(0.70, 0.205), (0.652, 0.425), (0.812, 0.425)] };
+pub const FACE: Face = Face { clock, usage, battery, places: [(0.20, 0.19), (0.45, 0.16), (0.63, 0.16)] };
 
 const CREAM: u32 = 0xFFEBCB;
 const AMBER: u32 = 0xFFB95E;

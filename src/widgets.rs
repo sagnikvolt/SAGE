@@ -117,7 +117,16 @@ mod neon_drive;
 mod night_train;
 
 /// One for each of `SCENES`.
-const FACES: [&Face; SCENES.len()] = [
+const FACES: [&Face; SCENES.len()] = {
+    let mut all = [FIRST_FACES[0]; SCENES.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < crate::FIRST { FIRST_FACES[i] } else { &petal::FACES[petal::FIRST + i - crate::FIRST] };
+        i += 1;
+    }
+    all
+};
+const FIRST_FACES: [&Face; crate::FIRST] = [
     &aurora::FACE, // aurora
     &silk::FACE, // silk
     &sunset::FACE, // sunset
@@ -176,7 +185,16 @@ const FACES: [&Face; SCENES.len()] = [
 ];
 
 /// What the shared widgets look like in front of each wallpaper.
-const SKINS: [&skin::Skin; SCENES.len()] = [
+const SKINS: [&skin::Skin; SCENES.len()] = {
+    let mut all = [FIRST_SKINS[0]; SCENES.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < crate::FIRST { FIRST_SKINS[i] } else { &petal::SKINS[petal::FIRST + i - crate::FIRST] };
+        i += 1;
+    }
+    all
+};
+const FIRST_SKINS: [&skin::Skin; crate::FIRST] = [
     &aurora::SKIN, // aurora
     &silk::SKIN, // silk
     &sunset::SKIN, // sunset

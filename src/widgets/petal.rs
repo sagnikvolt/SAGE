@@ -11,33 +11,49 @@ const fn print(paper:u32,ink:u32,accent:u32,trim:u32,night:bool,dial:usize,x:f32
     Print { paper,ink,accent,trim,night,dial,pos:(x,y),calm:(side,0.54) }
 }
 // The order follows the Petal shaders, in both editions.
-const PRINTS:[Print;26]=[
+pub(super) const FIRST:usize=26;
+const COUNT:usize=FIRST+crate::MORE.len();
+const PRINTS:[Print;COUNT]={
+    let mut all=[FIRST_PRINTS[0];COUNT];
+    let mut i=0;
+    while i<COUNT {
+        all[i]=if i<FIRST {FIRST_PRINTS[i]} else {
+            let m=&crate::MORE[i-FIRST];
+            print(m.print.0,m.print.1,m.print.2,m.print.3,m.print.4,m.dial,m.spot.0,m.spot.1,m.calm)
+        };
+        i+=1;
+    }
+    all
+};
+/// The seal and the small ornaments: a newer wallpaper takes those of an earlier one that suits it.
+fn seal(n:usize)->usize { if n<FIRST {n} else {crate::MORE[n-FIRST].stamp} }
+const FIRST_PRINTS:[Print;FIRST]=[
     print(0xe8f4f6,0x173654,0x285d81,0x79b4cd,false,0,0.24,0.21,0.83), // Glacier Milk
     print(0x471f32,0xffefdb,0xffce88,0xea8568,true,3,0.24,0.22,0.82),
-    print(0x143647,0xfff7dd,0x91ebdc,0xff977b,true,2,0.23,0.25,0.24),
+    print(0x143647,0xfff7dd,0x91ebdc,0xff977b,true,2,0.170,0.190,0.24),
     print(0xf7f2d9,0x193e31,0x35644c,0xb25c36,false,1,0.255,0.235,0.25),
     print(0xfff0e8,0x502944,0x99355f,0xe6997b,false,4,0.23,0.235,0.25),
     print(0xfff4d0,0x354528,0x89521b,0x91a151,false,3,0.245,0.24,0.245),
-    print(0xfff3df,0x412438,0xa5373b,0xec7756,false,4,0.49,0.19,0.83),
+    print(0xfff3df,0x412438,0xa5373b,0xec7756,false,4,0.20,0.19,0.17),
     print(0xf8f2ff,0x372750,0x6b438f,0xc295db,false,1,0.23,0.255,0.24),
     print(0x103743,0xf5ffeb,0xffbfd0,0x65ccbb,true,2,0.235,0.235,0.82),
-    print(0xfffae5,0x204738,0x376349,0xf8b946,false,5,0.5,0.182,0.82),
+    print(0xfffae5,0x204738,0x376349,0xf8b946,false,5,0.145,0.19,0.145),
     print(0xfff4dd,0x483229,0x854628,0xe2a151,false,0,0.24,0.226,0.23),
     print(0x251e36,0xffebdf,0xffbf77,0xcc89ac,true,3,0.235,0.27,0.24),
     print(0xfff2df,0x563126,0x953c26,0xf6a364,false,5,0.24,0.235,0.22),
     print(0x302444,0xfff0e5,0xffbb8b,0xd68db4,true,0,0.226,0.212,0.23),
-    print(0xf1f9ff,0x14345c,0x22558b,0x63b6e1,false,1,0.72,0.22,0.21),
+    print(0xf1f9ff,0x14345c,0x22558b,0x63b6e1,false,1,0.170,0.190,0.21),
     print(0x151f3a,0xfff2de,0xffbd74,0xff774c,true,4,0.21,0.235,0.23),
     print(0x271931,0xffedf7,0xffbfdc,0xf3a171,true,2,0.219,0.25,0.225),
     print(0x3b3059,0xfff6eb,0xffdfa1,0xbb9cd9,true,4,0.23,0.245,0.23),
-    print(0x102a43,0xe3fffc,0x80e9da,0x70a3dc,true,0,0.23,0.20,0.82),
+    print(0x102a43,0xe3fffc,0x80e9da,0x70a3dc,true,0,0.125,0.180,0.82),
     print(0x201925,0xffefd7,0xffce86,0xd88849,true,2,0.20,0.235,0.825),
     print(0x1e1d47,0xf6f3ff,0xc8bdff,0x9fbffa,true,5,0.24,0.242,0.81),
     print(0xfffbef,0x1a3763,0x254e8d,0xcb9548,false,2,0.215,0.275,0.22),
     print(0xfff0ea,0x512038,0x963f58,0xd68393,false,5,0.49,0.235,0.22),
-    print(0xf5f7ff,0x35344b,0x595383,0x89bdc4,false,3,0.50,0.20,0.22),
+    print(0xf5f7ff,0x35344b,0x595383,0x89bdc4,false,3,0.22,0.20,0.22),
     print(0x082f31,0xf4f6db,0xf4d59e,0x52bda6,true,0,0.49,0.24,0.82),
-    print(0xfff3e2,0x552939,0x962f4c,0xf19f6e,false,4,0.23,0.21,0.81),
+    print(0xfff3e2,0x552939,0x962f4c,0xf19f6e,false,4,0.170,0.190,0.81),
 ];
 
 const fn display(n:usize)->Font {
@@ -50,9 +66,14 @@ const fn display(n:usize)->Font {
 }
 const fn face<const N:usize>()->Face {
     let p=PRINTS[N];
-    let x=if p.pos.0>0.35 {0.22} else {p.pos.0};
+    let x=if N>=FIRST {crate::MORE[N-FIRST].calm} else if p.pos.0>0.35 {0.22} else {p.pos.0};
     Face { clock: |s,i| clock(s,i,N,PRINTS[N].dial), usage: |s,i| usage(s,i,N),
-        battery: |s,i| battery(s,i,N), places:[p.pos,(x,0.575),(x,0.788)] }
+        battery: |s,i| battery(s,i,N), places: match N {
+            // Pictures with something in the way at the side: Gull Point, Blue Roofs, Papillon; Starwhale
+            2|14|25=>[p.pos,(0.44,0.15),(0.15,0.44)],
+            18=>[p.pos,(0.145,0.80),(0.33,0.875)],
+            _=>[p.pos,(x,0.575),(x,0.788)],
+        } }
 }
 const fn stationery<const N:usize>()->Skin {
     let p=PRINTS[N];
@@ -67,11 +88,11 @@ const fn mix_const(a:u32,b:u32)->u32 {
 }
 macro_rules! catalogue {
     ($($i:literal),*)=>{
-        pub(super) const FACES:[Face;26]=[$(face::<$i>()),*];
-        pub(super) const SKINS:[Skin;26]=[$(stationery::<$i>()),*];
+        pub(super) const FACES:[Face;COUNT]=[$(face::<$i>()),*];
+        pub(super) const SKINS:[Skin;COUNT]=[$(stationery::<$i>()),*];
     }
 }
-catalogue!(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25);
+include!(concat!(env!("OUT_DIR"), "/sets.rs"));
 
 fn star(c:&mut Canvas,x:f32,y:f32,r:f32,col:u32){
     for (u,v) in [(r,0.0),(0.0,r)] {
@@ -90,6 +111,7 @@ fn rosette(c:&mut Canvas,x:f32,y:f32,r:f32,count:usize,col:u32,core:u32){
 // Small vector engravings. Coordinates are relative to a radius of one.
 fn stamp(c:&mut Canvas,n:usize,x:f32,y:f32,r:f32){
     let p=PRINTS[n];
+    let n=seal(n);
     let (a,b,d,z)=(p.accent,p.trim,p.ink,p.paper);
     let pt=|u:f32,v:f32|(x+u*r,y+v*r);
     let mut line=|u,v,s,t,w:f32,col|c.line(pt(u,v),pt(s,t),r*w,solid(col));
@@ -162,11 +184,13 @@ fn stamp(c:&mut Canvas,n:usize,x:f32,y:f32,r:f32){
 }
 
 fn mark(c:&mut Canvas, at:(f32,f32),r:f32,full:bool,k:&Skin,n:usize){
+    let own=n;
+    let n=seal(n);
     if !full || r>7.0 {
-        if PRINTS[n].dial==3 {skin::square_mark(c,at,r,full,k)} else {skin::round_mark(c,at,r,full,k)}
+        if PRINTS[own].dial==3 {skin::square_mark(c,at,r,full,k)} else {skin::round_mark(c,at,r,full,k)}
     } else if matches!(n,3..=10|21|25) {
         rosette(c,at.0,at.1,r,5,k.accent,k.on_accent);
-    } else if PRINTS[n].night {star(c,at.0,at.1,r,k.accent)} else {c.disc(at,r,solid(k.accent))}
+    } else if PRINTS[own].night {star(c,at.0,at.1,r,k.accent)} else {c.disc(at,r,solid(k.accent))}
 }
 fn paper(p:Print)->Paint{
     Paint { top:mix(p.paper,p.trim,0.065),bottom:p.paper,alpha:if p.night{0.94}else{0.958} }
@@ -205,7 +229,7 @@ fn life(s:&mut Stage,w:f32,h:f32,n:usize){
     let sec=5.8+(n%5) as f32*0.68;
     let phase=n as f32*0.137%1.0;
     // Keep decoration off the editing and tap areas.
-    let motion=match n {
+    let motion=match seal(n) {
         6|9|19|21=>super::Motion::Spin{pivot:(19.0,19.0),seconds:46.0},
         4|8|15|18|23=>Bob{by:(1.0,3.0),seconds:sec,phase},
         0|1|2|13|14|17|20|24=>Breathe{low:0.74,seconds:sec,phase},
@@ -373,6 +397,7 @@ fn clock(s:&mut Stage,i:&Info,n:usize,dial:usize){
 // Quiet decorative work behind the digits, drawn once even as the minute changes.
 fn detail(c:&mut Canvas,n:usize,dial:usize,w:f32,h:f32){
     let p=PRINTS[n];
+    let n=seal(n);
     let (a,b)=(p.accent,p.trim);
     let mid=w*0.5;
     match dial {

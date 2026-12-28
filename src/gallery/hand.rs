@@ -196,8 +196,8 @@ fn about_widgets(id: u32) -> bool {
     let n = id & 0xFFFF;
     id >> 31 != 0
         || [shell::ID_WIDGETS, shell::ID_H24, shell::ID_DATE, shell::ID_ALL_BARS, shell::ID_PUT_BACK, shell::ID_CHARGE].contains(&n)
-        || (shell::ID_CLOCK..shell::ID_LIKE).contains(&n)
-        || n >= shell::ID_STYLE
+        || (shell::ID_CLOCK..shell::ID_SCENE).contains(&n)
+        || (shell::ID_BARS..shell::ID_LIKE).contains(&n)
 }
 
 /// In short where there is little room.

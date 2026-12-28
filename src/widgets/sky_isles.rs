@@ -1,6 +1,6 @@
 //! Sky Isles, a regatta above the clouds.
 use super::prelude::*;
-pub const FACE: Face = Face { clock, usage, battery, places: [(0.235, 0.155), (0.225, 0.375), (0.875, 0.135)] };
+pub const FACE: Face = Face { clock, usage, battery, places: [(0.20, 0.155), (0.455, 0.155), (0.10, 0.36)] };
 const INK: u32 = 0x233A60;
 const PAPER: u32 = 0xFFF7D9;
 const EDGE: u32 = 0xF1B568;

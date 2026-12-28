@@ -16,7 +16,7 @@ pub const STYLES: [&str; PETAL + 6] = [
     "Ridgeline", "Folio", "Astrolabe", "Postmark", "Wreath", "Duet",
 ];
 /// The style designed for each scene.
-const MATCH: [usize; crate::SCENES.len()] = [
+const MATCH: [usize; crate::FIRST] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 4,
     #[cfg(extras)]
     10, // Pixel Quest
@@ -54,12 +54,13 @@ pub fn choice_name(i: usize) -> &'static str {
 pub fn style_for(choice: usize, scene: usize) -> Option<usize> {
     match choice {
         0 => None,
-        1 => Some(MATCH[scene % MATCH.len()]),
+        1 => Some(MATCH.get(scene).copied().or(crate::more(scene).map(|m| PETAL + m.dial)).unwrap_or(0)),
         n => Some(n - 2),
     }
 }
 
 /// How a clock should look in front of one scene.
+#[derive(Clone, Copy)]
 struct Look {
     ink: u32,
     accent: u32,
@@ -83,7 +84,28 @@ pub fn accent(scene: usize) -> u32 {
     LOOKS[scene].accent
 }
 
-const LOOKS: [Look; crate::SCENES.len()] = [
+/// The colours for a scene.
+const fn colours(scene: usize) -> Look {
+    if scene < crate::FIRST {
+        return FIRST_LOOKS[scene];
+    }
+    let m = &crate::MORE[scene - crate::FIRST];
+    if m.print.4 {
+        look(m.print.1, m.print.2, m.print.3, m.print.0, 0.9, m.spot)
+    } else {
+        look(m.print.1, m.print.2, m.print.3, m.print.0, 0.8, m.spot)
+    }
+}
+const LOOKS: [Look; crate::SCENES.len()] = {
+    let mut all = [FIRST_LOOKS[0]; crate::SCENES.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = colours(i);
+        i += 1;
+    }
+    all
+};
+const FIRST_LOOKS: [Look; crate::FIRST] = [
     look(0xEFFFF8, 0x7DF5C0, 0xA78BFF, 0x0B4A3A, 0.9, (0.50, 0.17)),  // Aurora
     look(0xFFF4EC, 0xFFC09A, 0xFF8FB0, 0x140A24, 0.8, (0.50, 0.45)),  // Silk
     look(0xFFF3DF, 0xFFD09A, 0xFF9A7A, 0x35123A, 0.7, (0.50, 0.19)),  // Sunset

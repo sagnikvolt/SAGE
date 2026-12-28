@@ -34,7 +34,9 @@ pub fn part_of(slot: u32) -> usize {
 
 /// The wallpaper for a part of a day. Each day it is the next one that fits.
 pub fn scene(slot: u32) -> usize {
-    let fits: Vec<usize> = PARTS[part_of(slot)].scenes.iter().filter_map(|n| SCENES.iter().position(|s| s.0 == *n)).collect();
+    let part = &PARTS[part_of(slot)];
+    let more = crate::MORE.iter().filter(|m| m.day.contains(&part.name)).map(|m| &m.name);
+    let fits: Vec<usize> = part.scenes.iter().chain(more).filter_map(|n| SCENES.iter().position(|s| s.0 == *n)).collect();
     fits[slot as usize / PARTS.len() % fits.len()]
 }
 
@@ -76,7 +78,8 @@ mod tests {
     fn every_part_has_wallpapers() {
         for slot in at(DAY, 6)..at(DAY, 6) + 60 {
             let name = SCENES[scene(slot)].0;
-            assert!(PARTS[part_of(slot)].scenes.contains(&name));
+            let part = &PARTS[part_of(slot)];
+            assert!(part.scenes.contains(&name) || crate::more(scene(slot)).is_some_and(|m| m.day.contains(&part.name)));
             assert_ne!(scene(slot), scene(slot + PARTS.len() as u32), "the same two days running");
         }
     }
@@ -93,7 +96,7 @@ mod tests {
         // The window and the wallpaper agree about it
         let mut copy = Settings::load();
         copy.unpack_bars(s.pack_bars());
-        copy.unpack_upper(s.pack_upper());
+        (0..crate::MASKS).for_each(|i| copy.unpack_mask(i, s.pack_mask(i)));
         assert!(copy.auto && copy.bars == s.bars);
     }
 }

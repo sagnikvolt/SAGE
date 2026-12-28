@@ -25,7 +25,71 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // `extras` is set by build.rs when the private scenes are there. They are not in the public code.
-pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 50 } else { 45 }] = [
+/// A wallpaper from `src/more`; see `more` in build.rs.
+pub struct More {
+    pub name: &'static str,
+    shader: &'static [u8],
+    pub shelves: &'static [&'static str],
+    pub day: &'static [&'static str],
+    pub effort: u32,
+    /// Paper, ink, accent and trim of its widgets, and whether these are dark.
+    pub print: (u32, u32, u32, u32, bool),
+    pub dial: usize,
+    /// Where the clock goes, and the side for the other widgets.
+    pub spot: (f32, f32),
+    pub calm: f32,
+    /// Which of the drawn seals its widgets carry.
+    pub stamp: usize,
+}
+include!(concat!(env!("OUT_DIR"), "/more.rs"));
+
+const FIRST: usize = if cfg!(extras) { 50 } else { 45 };
+pub const SCENES: [(&str, &[u8]); FIRST + MORE.len()] = {
+    let mut all: [(&str, &[u8]); FIRST + MORE.len()] = [("", &[]); FIRST + MORE.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < FIRST {
+            let (name, shader) = FIRST_SCENES[i];
+            match painted_anew(name) {
+                Some(n) => (name, INSTEAD[n].1),
+                None => (name, shader),
+            }
+        } else { (MORE[i - FIRST].name, MORE[i - FIRST].shader) };
+        i += 1;
+    }
+    all
+};
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i == a.len() && i == b.len()
+}
+/// The place in `INSTEAD` of an older wallpaper that has a new painting.
+const fn painted_anew(name: &str) -> Option<usize> {
+    let mut n = 0;
+    while n < INSTEAD.len() {
+        if same(INSTEAD[n].0, name) {
+            return Some(n);
+        }
+        n += 1;
+    }
+    None
+}
+const fn scene_called(name: &str) -> usize {
+    let mut i = 0;
+    while !same(FIRST_SCENES[i].0, name) {
+        i += 1;
+    }
+    i
+}
+/// What `src/more` says about a scene, if it is from there.
+pub fn more(scene: usize) -> Option<&'static More> {
+    MORE.get(scene.checked_sub(FIRST)?)
+}
+const FIRST_SCENES: [(&str, &[u8]); FIRST] = [
     ("Aurora", include_bytes!(concat!(env!("OUT_DIR"), "/aurora.cso"))),
     ("Silk", include_bytes!(concat!(env!("OUT_DIR"), "/silk.cso"))),
     ("Sunset", include_bytes!(concat!(env!("OUT_DIR"), "/sunset.cso"))),
@@ -85,7 +149,7 @@ pub const SCENES: [(&str, &[u8]); if cfg!(extras) { 50 } else { 45 }] = [
 #[cfg(extras)]
 const ART_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/artwork.cso"));
 const PRIVATE_ART: usize = if cfg!(extras) { 4 } else { 0 };
-const ART: [&[u8]; PRIVATE_ART + 8] = [
+const FIRST_ART: [&[u8]; PRIVATE_ART + 8] = [
     #[cfg(extras)]
     include_bytes!("../art/voyage.png"),
     #[cfg(extras)]
@@ -104,26 +168,54 @@ const ART: [&[u8]; PRIVATE_ART + 8] = [
     include_bytes!("petal/15.jpg"),
 ];
 // Gallery positions are stable across upgrades, even for nonadjacent paintings.
-const ART_SCENES: [usize; ART.len()] = [
+const FIRST_ART_SCENES: [usize; FIRST_ART.len()] = [
     #[cfg(extras)] 18,
     #[cfg(extras)] 19,
     #[cfg(extras)] 20,
     #[cfg(extras)] 23,
-    SCENES.len() - 23, // Matcha Valley
-    SCENES.len() - 21, // Olive Summer
-    SCENES.len() - 19, // Wisteria Rain
-    SCENES.len() - 16, // Wild Oats
-    SCENES.len() - 15, // Catnap
-    SCENES.len() - 14, // Cafe Apricot
-    SCENES.len() - 13, // Canal Glass
-    SCENES.len() - 11, // Wish Festival
+    FIRST - 23, // Matcha Valley
+    FIRST - 21, // Olive Summer
+    FIRST - 19, // Wisteria Rain
+    FIRST - 16, // Wild Oats
+    FIRST - 15, // Catnap
+    FIRST - 14, // Cafe Apricot
+    FIRST - 13, // Canal Glass
+    FIRST - 11, // Wish Festival
 ];
+const PAINTINGS: usize = FIRST_ART.len() + MORE_ART.len() + INSTEAD.len();
+const ANEW: usize = PAINTINGS - INSTEAD.len();
+/// The paintings, and the scene of each.
+const ART: [&[u8]; PAINTINGS] = {
+    let mut all: [&[u8]; PAINTINGS] = [&[]; PAINTINGS];
+    let mut i = 0;
+    while i < PAINTINGS {
+        all[i] = if i < FIRST_ART.len() {
+            // A scene is looked up by its first painting here, so a new painting must stand in the old one's place
+            match painted_anew(FIRST_SCENES[FIRST_ART_SCENES[i]].0) { Some(n) => INSTEAD[n].2, None => FIRST_ART[i] }
+        } else if i < ANEW { MORE_ART[i - FIRST_ART.len()].1 } else { INSTEAD[i - ANEW].2 };
+        i += 1;
+    }
+    all
+};
+const ART_SCENES: [usize; PAINTINGS] = {
+    let mut all = [0; PAINTINGS];
+    let mut i = 0;
+    while i < PAINTINGS {
+        all[i] = if i < FIRST_ART.len() { FIRST_ART_SCENES[i] } else if i < ANEW { FIRST + MORE_ART[i - FIRST_ART.len()].0 } else { scene_called(INSTEAD[i - ANEW].0) };
+        i += 1;
+    }
+    all
+};
 pub const FPS: [u32; 4] = [15, 24, 30, 60];
 /// Render resolution, as a percentage of the screen in each direction.
 pub const QUALITY: [(&str, u32); 3] = [("Low (50%)", 50), ("Medium (75%)", 75), ("Full (100%)", 100)];
 
 /// `Settings::bars` with every scene.
-pub const ALL_BARS: u64 = (1 << SCENES.len()) - 1;
+pub const ALL_BARS: u128 = (1 << SCENES.len()) - 1;
+
+/// How many scenes one message about the masks holds, and how many messages it takes.
+const MASK: usize = 28;
+pub const MASKS: usize = SCENES.len().div_ceil(MASK);
 
 /// How often to look again at whether the desktop can be seen.
 const CHECK_MS: u32 = 500;
@@ -152,9 +244,9 @@ pub struct Settings {
     pub h24: bool,
     pub date: bool,
     /// One bit for each scene that shows how much of the computer it uses.
-    pub bars: u64,
+    pub bars: u128,
     /// One bit for each favourite scene.
-    pub liked: u64,
+    pub liked: u128,
     /// All widgets: the clock, the use of the PC and the battery.
     pub widgets: bool,
     pub battery: bool,
@@ -303,21 +395,23 @@ impl Settings {
             | (self.h24 as isize) << 29
             | (self.date as isize) << 30
     }
-    /// The rest: which scenes show the usage bars, which are favourites, and whether the wallpaper follows the day. Never 0.
+    /// Whether the wallpaper follows the day. Never 0. The masks for the scenes go in parts, see `pack_mask`.
     fn pack_bars(&self) -> isize {
-        1 << 32 | (self.auto as isize) << 33 | (self.bars & 0xffffffff) as isize | ((self.liked & 0xffffff) as isize) << 34
+        1 << 32 | (self.auto as isize) << 33
     }
     pub fn unpack_bars(&mut self, v: isize) {
-        (self.bars, self.auto, self.liked) = (v as u32 as u64, v >> 33 & 1 != 0, (v >> 34) as u64 & 0xffffff);
+        self.auto = v >> 33 & 1 != 0;
     }
-    // Keep query 1 compatible with the original 24 scenes. Query 4 carries the upper masks.
-    fn pack_upper(&self) -> isize {
-        (1 << 60) | (self.bars >> 32) as isize | ((self.liked >> 24) << 24) as isize
+    /// Which scenes show the usage bars and which are favourites, for the scenes from `part * MASK` on. Never 0.
+    fn pack_mask(&self, part: usize) -> isize {
+        let cut = |mask: u128| (mask >> (part * MASK)) as isize & ((1 << MASK) - 1);
+        1 << 60 | cut(self.bars) << MASK | cut(self.liked)
     }
-    fn unpack_upper(&mut self, v: isize) {
+    pub fn unpack_mask(&mut self, part: usize, v: isize) {
         if v >> 60 == 1 {
-            self.bars |= ((v as u64 & 0xffffff) << 32) & ALL_BARS;
-            self.liked |= v as u64 & ALL_BARS & !0xffffff;
+            let (all, at) = ((1u128 << MASK) - 1, part * MASK);
+            self.bars = (self.bars & !(all << at) | (v as u128 >> MASK & all) << at) & ALL_BARS;
+            self.liked = (self.liked & !(all << at) | (v as u128 & all) << at) & ALL_BARS;
         }
     }
     /// The two other widgets: whether they are shown, and where in the current scene. Never 0.
@@ -441,7 +535,7 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     1 => (*settings).pack_bars(),
                     2 => (*settings).pack_spots(),
                     3 => (*settings).pack_more(),
-                    4 => (*settings).pack_upper(),
+                    n if (shell::ASK_MASK..shell::ASK_MASK + MASKS).contains(&n) => (*settings).pack_mask(n - shell::ASK_MASK),
                     n if (shell::ASK_KIND..shell::ASK_KIND + widgets::ALL).contains(&n) => (*settings).pack_kind(n - shell::ASK_KIND),
                     _ => (*settings).pack(),
                 });
@@ -607,7 +701,7 @@ fn run() -> Result<()> {
                     }
                 }
                 let allowed = !settings.paused
-                    && DISPLAY_ON.load(Relaxed)
+                    && (DISPLAY_ON.load(Relaxed) || shell::just_used())
                     && !(settings.pause_on_battery && on_battery())
                     && !shell::is_locked();
                 gallery = shell::gallery_in_use();
@@ -684,7 +778,8 @@ fn run() -> Result<()> {
                 clock = (clock + passed) % 14_400.0;
                 last_frame = now;
                 if let Some(r) = &mut renderer {
-                    if let Err(e) = r.draw(&settings, clock, passed, redraw) {
+                    // A single picture while covered shows every change finished, never halfway
+                    if let Err(e) = r.draw(&settings, clock, if drawing { passed } else { 1.0 }, redraw) {
                         log_once(&e, &mut last_error);
                         // Driver update, GPU reset or Explorer restart: start over.
                         renderer = None;
@@ -767,7 +862,7 @@ mod tests {
         shell::apply(shell::ID_BARS + 2 | shell::SET_OFF, &mut s);
         let mut copy = Settings::unpack(s.pack());
         copy.unpack_bars(s.pack_bars());
-        copy.unpack_upper(s.pack_upper());
+        (0..MASKS).for_each(|i| copy.unpack_mask(i, s.pack_mask(i)));
         assert_eq!((s.bars, copy.bars), (ALL_BARS & !4, ALL_BARS & !4));
         shell::apply(shell::ID_BARS + 2, &mut s); // flips it back, as the tray menu does
         assert_eq!(s.bars, ALL_BARS);
@@ -804,7 +899,7 @@ mod tests {
             s.bars = ALL_BARS ^ s.liked;
             let mut copy = Settings::unpack(s.pack());
             copy.unpack_bars(s.pack_bars());
-            copy.unpack_upper(s.pack_upper());
+            (0..MASKS).for_each(|i| copy.unpack_mask(i, s.pack_mask(i)));
             assert_eq!((copy.scene, copy.auto, copy.liked, copy.bars), (i, s.auto, s.liked, s.bars));
         }
     }
@@ -823,7 +918,7 @@ mod tests {
         assert_ne!(s.pack_more(), before);
         let mut copy = Settings::unpack(s.pack());
         copy.unpack_bars(s.pack_bars());
-        copy.unpack_upper(s.pack_upper());
+        (0..MASKS).for_each(|i| copy.unpack_mask(i, s.pack_mask(i)));
         (0..widgets::ALL).for_each(|kind| copy.unpack_kind(kind, s.pack_kind(kind)));
         assert_eq!((copy.sizes, copy.spots, copy.liked, copy.bars, copy.auto), (s.sizes, s.spots, 1 | 1 << last, ALL_BARS, false));
         // On all wallpapers, taken away one by one, and all at once
@@ -858,5 +953,19 @@ mod tests {
         assert_eq!(copy.pack_more(), s.pack_more());
         // Settings from before these widgets, or with nonsense, are read as well
         assert_eq!(s.styles[1], 1);
+    }
+}
+
+#[cfg(test)]
+mod new_paintings {
+    use super::*;
+    /// The new movement of a scene needs its new painting: with the old one its parts are missing.
+    #[test]
+    fn come_with_their_own_picture() {
+        for (name, _, picture) in INSTEAD {
+            let scene = scene_called(name);
+            let shown = ART_SCENES.iter().position(|&id| id == scene).unwrap();
+            assert!(ART[shown] == *picture, "{name} is drawn on its old painting");
+        }
     }
 }

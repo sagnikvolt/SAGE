@@ -2,6 +2,7 @@
 use crate::{clock, day, store, update, widgets, Settings, ALL_BARS, FPS, QUALITY, SCENES};
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
@@ -19,6 +20,8 @@ pub const WM_QUERY: u32 = WM_APP + 3;
 /// Tells an open gallery to show the page about updates.
 pub const WM_UPDATES: u32 = WM_APP + 4;
 pub const ASK_KIND: usize = 16;
+/// Asks for `Settings::pack_mask`, and the part is added.
+pub const ASK_MASK: usize = 64;
 pub const CONTROL_CLASS: PCWSTR = w!("SageControl");
 pub const GALLERY_CLASS: PCWSTR = w!("SageGallery");
 
@@ -52,19 +55,20 @@ pub const SET_OFF: u32 = 1 << 16;
 pub const SET_ON: u32 = 2 << 16;
 /// Marks a command that holds a clock position instead of one of the other IDs. See `spot_id`.
 const ID_SPOT: u32 = 1 << 31;
-pub const ID_SCENE: u32 = 100;
+/// The scenes have a thousand numbers each time: there are more than a hundred.
+pub const ID_SCENE: u32 = 5000;
 pub const ID_FPS: u32 = 200;
 pub const ID_QUALITY: u32 = 300;
 pub const ID_CLOCK: u32 = 400;
 pub const ID_PLACE: u32 = 500;
 pub const ID_SIZE: u32 = 600;
 /// The usage bars in one scene.
-pub const ID_BARS: u32 = 700;
+pub const ID_BARS: u32 = 6000;
 /// A widget's own switch; for the clock use `ID_CLOCK`.
 pub const ID_KIND: u32 = 800;
 /// Then the widget times 16, then its style or colour.
 /// Favourites.
-pub const ID_LIKE: u32 = 900;
+pub const ID_LIKE: u32 = 7000;
 pub const ID_STYLE: u32 = 1000;
 pub const ID_TINT: u32 = 1300;
 
@@ -176,25 +180,78 @@ pub fn main_monitor() -> Option<(RECT, RECT)> {
         .then_some((info.rcMonitor, info.rcWork))
 }
 
-/// Samples a grid of points: is the desktop the topmost thing at any of them?
 pub fn gallery_in_use() -> bool {
     unsafe { FindWindowW(GALLERY_CLASS, None).is_ok_and(|w| w == GetForegroundWindow()) }
 }
 
+/// Whether what lies behind this window can be seen through it, as with the overlays of screen recorders, graphics
+/// drivers and assistants. Some of them stay over the whole screen for hours without showing anything.
+fn see_through(window: HWND) -> bool {
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        let has = |bits: WINDOW_EX_STYLE| style & bits.0 == bits.0;
+        if has(WS_EX_TRANSPARENT) || has(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) {
+            return true;
+        }
+        if !has(WS_EX_LAYERED) {
+            return false;
+        }
+        let (mut alpha, mut flags) = (255, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+        // Fails for a window that is see-through in some places only
+        GetLayeredWindowAttributes(window, None, Some(&mut alpha), Some(&mut flags)).is_err()
+            || flags.contains(LWA_COLORKEY) || flags.contains(LWA_ALPHA) && alpha < 255
+    }
+}
+
+/// Whether the desktop can be seen at this point.
+fn desktop_at(at: POINT) -> bool {
+    unsafe {
+        let mut window = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        // Looks further down only below something see-through; there may be hundreds of windows
+        let mut below = false;
+        for _ in 0..2000 {
+            if window.is_invalid() {
+                return true; // nothing is in the way
+            }
+            let mut name = [0u16; 16];
+            let n = GetClassNameW(window, &mut name) as usize;
+            if ["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..n]).as_str()) {
+                return true;
+            }
+            let mut r = RECT::default();
+            let there = !below || IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() && !cloaked(window)
+                && GetWindowRect(window, &mut r).is_ok() && PtInRect(&r, at).as_bool();
+            if there && !see_through(window) {
+                return false;
+            }
+            below = true;
+            window = GetWindow(window, GW_HWNDNEXT).unwrap_or_default();
+        }
+        false
+    }
+}
+
+/// Whether Windows hides this window, as on another virtual desktop.
+fn cloaked(window: HWND) -> bool {
+    let mut how = 0u32;
+    unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&mut how as *mut u32).cast(), 4).is_ok() && how != 0 }
+}
+
+/// Whether the mouse or the keyboard was used in the last seconds, so somebody is looking at the screen.
+pub fn just_used() -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe { GetLastInputInfo(&mut last).as_bool() && GetTickCount().wrapping_sub(last.dwTime) < 5000 }
+}
+
+/// Samples a grid of points: can the desktop be seen at any of them?
 pub fn desktop_visible(m: &RECT) -> bool {
     const COLS: i32 = 12;
     const ROWS: i32 = 8;
     let (w, h) = (m.right - m.left, m.bottom - m.top);
-    (0..COLS * ROWS).any(|i| unsafe {
-        let pt = POINT {
-            x: m.left + w * (2 * (i % COLS) + 1) / (2 * COLS),
-            y: m.top + h * (2 * (i / COLS) + 1) / (2 * ROWS),
-        };
-        let root = GetAncestor(WindowFromPoint(pt), GA_ROOT);
-        let mut name = [0u16; 16];
-        let n = GetClassNameW(root, &mut name) as usize;
-        let name = String::from_utf16_lossy(&name[..n]);
-        name == "Progman" || name == "WorkerW"
+    (0..COLS * ROWS).any(|i| {
+        desktop_at(POINT { x: m.left + w * (2 * (i % COLS) + 1) / (2 * COLS), y: m.top + h * (2 * (i / COLS) + 1) / (2 * ROWS) })
     })
 }
 
@@ -439,15 +496,15 @@ pub fn apply(id: u32, s: &mut Settings) {
                 s.clock_size = n;
             } else if let Some(n) = pick(ID_BARS, SCENES.len()) {
                 let on = switch(s.bars >> n & 1 != 0);
-                s.bars = s.bars & !(1 << n) | (on as u64) << n;
+                s.bars = s.bars & !(1 << n) | (on as u128) << n;
             } else if let Some(n) = pick(ID_LIKE, SCENES.len()) {
                 let on = switch(s.liked >> n & 1 != 0);
-                s.liked = s.liked & !(1 << n) | (on as u64) << n;
+                s.liked = s.liked & !(1 << n) | (on as u128) << n;
             } else if let Some(n) = pick(ID_KIND, widgets::ALL) {
                 let on = switch(s.shows(n));
                 match n {
                     widgets::CLOCK => {}
-                    widgets::USAGE => s.bars = s.bars & !(1 << s.scene) | (on as u64) << s.scene,
+                    widgets::USAGE => s.bars = s.bars & !(1 << s.scene) | (on as u128) << s.scene,
                     widgets::BATTERY => s.battery = on,
                     _ => s.more = s.more & !(1 << n) | (on as u32) << n,
                 }
@@ -463,20 +520,33 @@ pub fn apply(id: u32, s: &mut Settings) {
 /// Closes the gallery and the wallpaper, if they were started from this same file, and waits until they are gone.
 pub fn close_running() {
     let Ok(own) = std::env::current_exe() else { return };
-    let own = own.to_string_lossy().to_lowercase();
+    close(&[GALLERY_CLASS, CONTROL_CLASS], Some(&own.to_string_lossy().to_lowercase()), 5000, false);
+}
+
+/// Starts the wallpaper afresh, even if the one that runs no longer answers. The settings and notes are in files and stay.
+pub fn reset() {
+    std::thread::spawn(|| {
+        close(&[CONTROL_CLASS], None, 2500, true);
+        launch(Some(BACKGROUND));
+    });
+}
+
+/// Closes these windows and waits for each program to end, for `patience` milliseconds. `own`: only that program.
+/// `force`: ends it if it has not closed by then.
+fn close(classes: &[PCWSTR], own: Option<&str>, patience: u32, force: bool) {
     let mut closing = Vec::new();
-    for class in [GALLERY_CLASS, CONTROL_CLASS] {
+    for &class in classes {
         let mut window = HWND::default();
         while let Ok(next) = unsafe { FindWindowExW(None, window, class, None) } {
             window = next;
             unsafe {
                 let mut id = 0;
                 GetWindowThreadProcessId(window, Some(&mut id));
-                let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+                let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | if force { PROCESS_TERMINATE } else { Default::default() };
                 let Ok(process) = OpenProcess(access, false, id) else { continue };
                 let (mut path, mut len) = ([0u16; 1024], 1024);
                 let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len);
-                if named.is_ok() && String::from_utf16_lossy(&path[..len as usize]).to_lowercase() == own {
+                if own.is_none_or(|own| named.is_ok() && String::from_utf16_lossy(&path[..len as usize]).to_lowercase() == own) {
                     let _ = PostMessageW(window, WM_CLOSE, WPARAM(0), LPARAM(0));
                     closing.push(process);
                 } else {
@@ -487,7 +557,10 @@ pub fn close_running() {
     }
     for process in closing {
         unsafe {
-            WaitForSingleObject(process, 5000);
+            if WaitForSingleObject(process, patience) != WAIT_OBJECT_0 && force {
+                let _ = TerminateProcess(process, 1);
+                WaitForSingleObject(process, patience);
+            }
             let _ = CloseHandle(process);
         }
     }
@@ -533,5 +606,41 @@ pub fn set_autostart(on: bool) {
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME);
         }
+    }
+}
+
+/// An invisible window over everything, as some overlays put there, must not stop the wallpaper; a real one must.
+#[test]
+#[ignore = "shows windows on the desktop for a moment"]
+fn sees_through_overlays() -> Result<()> {
+    unsafe {
+        let (all, _) = main_monitor().unwrap();
+        let _ = windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // Of the class of buttons: they feel the mouse, as an overlay may
+        let cover = |ex: WINDOW_EX_STYLE, alpha: Option<u8>| -> Result<bool> {
+            let hwnd = CreateWindowExW(
+                ex | WS_EX_TOPMOST, w!("Button"), None, WS_POPUP | WS_VISIBLE, all.left, all.top, all.right - all.left, all.bottom - all.top, None, None, None, None,
+            )?;
+            if let Some(alpha) = alpha {
+                SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA)?;
+            }
+            let seen = (0..40).map(|_| {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&msg); }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                desktop_visible(&all)
+            }).last().unwrap();
+            DestroyWindow(hwnd)?;
+            Ok(seen)
+        };
+        let before = desktop_visible(&all);
+        let begin = std::time::Instant::now();
+        (0..20).for_each(|_| { desktop_visible(&all); });
+        println!("the desktop can be seen: {before}, asked in {:.2} ms", begin.elapsed().as_secs_f32() * 50.0);
+        assert_eq!(cover(WS_EX_LAYERED, Some(1))?, before, "nearly invisible");
+        assert_eq!(cover(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, Some(255))?, before, "an overlay at work");
+        assert!(!cover(WINDOW_EX_STYLE(0), None)?, "a window in front");
+        assert!(!cover(WS_EX_LAYERED, Some(255))?, "a solid one of the layered kind");
+        Ok(())
     }
 }

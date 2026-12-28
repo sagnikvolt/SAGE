@@ -1,7 +1,7 @@
 //! Direct3D 11 rendering: one shared device, one small swap chain per monitor.
 use crate::widgets::{self, show::{Lens, Show}};
 use crate::{clock, shell, usage, Settings, SCENES};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use windows::core::{w, Interface, Result};
@@ -183,7 +183,8 @@ pub struct Gpu {
     pub context: ID3D11DeviceContext,
     vertex: ID3D11VertexShader,
     scenes: [OnceCell<Option<ID3D11PixelShader>>; SCENES.len()], // loaded when first drawn
-    artwork: [OnceCell<ID3D11ShaderResourceView>; crate::ART.len()],
+    artwork: RefCell<Vec<(usize, ID3D11ShaderResourceView)>>, // the last few that were drawn large
+    small: [OnceCell<ID3D11ShaderResourceView>; crate::ART.len()], // for small pictures
     name: Option<ID3D11ShaderResourceView>,
     signature: Option<ID3D11ShaderResourceView>,
     apart: Option<ID3D11ShaderResourceView>,
@@ -288,7 +289,47 @@ fn mark_travellers(pixels: &mut [[u8; 4]], stride: usize) {
 type Art = (u32, u32, Vec<[u8; 4]>);
 
 /// Paintings that `prepare_scenes` decoded, for the window to pick up: it would stand still for as long as that takes.
-static DECODED: [Mutex<Option<Art>>; crate::ART.len()] = [const { Mutex::new(None) }; crate::ART.len()];
+static DECODED: [Mutex<Option<(u32, u32, Vec<u8>)>>; crate::ART.len()] = [const { Mutex::new(None) }; crate::ART.len()];
+
+/// Up to this width a wallpaper is drawn from a smaller, packed copy of its painting. With a hundred wallpapers the large
+/// ones would take half a gigabyte.
+const SMALL: u32 = 500;
+/// How many large paintings are kept: the one that is on, the one before it while they change, and one more.
+const KEPT: usize = 3;
+
+/// The painting at half its size, with half a byte for each point (BC1).
+fn pack(art: &Art) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (art.0 / 8 * 4, art.1 / 8 * 4);
+    let at = |x: u32, y: u32| art.2[(y * art.0 + x) as usize];
+    let half = |x: u32, y: u32| -> [i32; 3] {
+        let four = [at(x * 2, y * 2), at(x * 2 + 1, y * 2), at(x * 2, y * 2 + 1), at(x * 2 + 1, y * 2 + 1)];
+        std::array::from_fn(|c| (four.iter().map(|p| p[c] as i32).sum::<i32>() + 2) / 4)
+    };
+    let pack565 = |c: [i32; 3]| ((c[0] * 31 + 127) / 255) << 11 | ((c[1] * 63 + 127) / 255) << 5 | (c[2] * 31 + 127) / 255;
+    let back = |v: i32| [(v >> 11) * 255 / 31, (v >> 5 & 63) * 255 / 63, (v & 31) * 255 / 31];
+    let mut out = Vec::with_capacity((w * h / 2) as usize);
+    for by in 0..h / 4 {
+        for bx in 0..w / 4 {
+            let points: [[i32; 3]; 16] = std::array::from_fn(|i| half(bx * 4 + i as u32 % 4, by * 4 + i as u32 / 4));
+            // The two points that are furthest apart are the ends of the scale
+            let far = |from: [i32; 3]| *points.iter().max_by_key(|p| (0..3).map(|c| (p[c] - from[c]).pow(2)).sum::<i32>()).unwrap();
+            let one = far(points[0]);
+            let (a, b) = (pack565(one), pack565(far(one)));
+            let (a, b) = (a.max(b), a.min(b));
+            let (ca, cb) = (back(a), back(b));
+            let scale: [[i32; 3]; 4] = [ca, cb, std::array::from_fn(|c| (2 * ca[c] + cb[c]) / 3), std::array::from_fn(|c| (ca[c] + 2 * cb[c]) / 3)];
+            let mut picks = 0u32;
+            for (i, p) in points.iter().enumerate().filter(|_| a != b) {
+                let best = (0..4).min_by_key(|&k| (0..3).map(|c| (p[c] - scale[k][c]).pow(2)).sum::<i32>()).unwrap();
+                picks |= (best as u32) << (2 * i);
+            }
+            out.extend((a as u16).to_le_bytes());
+            out.extend((b as u16).to_le_bytes());
+            out.extend(picks.to_le_bytes());
+        }
+    }
+    (w, h, out)
+}
 
 fn decode(index: usize) -> Result<Art> {
     // Embedded RGB8 files are decoded once on first use. Only the GPU copy persists.
@@ -413,7 +454,7 @@ impl Gpu {
             let signature = Self::text_view(&device, crate::name::signature(&text));
             let apart = Self::text_view(&device, crate::name::letters_apart(&text));
             let s_shape = text.starts_with(['S', 's']);
-            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: std::array::from_fn(|_| OnceCell::new()), artwork: Default::default(), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
+            Ok(Gpu { name, signature, apart, s_shape, factory, device, context, vertex: vertex.unwrap(), scenes: std::array::from_fn(|_| OnceCell::new()), artwork: Default::default(), small: std::array::from_fn(|_| OnceCell::new()), sprite: sprite.unwrap(), sprite_constants, over: over.unwrap(), constants, hand_over: false })
         }
     }
 
@@ -436,38 +477,57 @@ impl Gpu {
         view
     }
 
-    fn artwork_view(&self, index: usize) -> Result<ID3D11ShaderResourceView> {
-        let slot = &self.artwork[index];
-        if let Some(view) = slot.get() {
+    fn artwork_view(&self, index: usize, small: bool) -> Result<ID3D11ShaderResourceView> {
+        let small = small || index < crate::PRIVATE_ART; // these are read point by point and have one size
+        if small {
+            if let Some(view) = self.small[index].get() {
+                return Ok(view.clone());
+            }
+        } else if let Some((_, view)) = self.artwork.borrow().iter().find(|a| a.0 == index) {
             return Ok(view.clone());
         }
-        let (width, height, rgba) = match DECODED[index].lock().ok().and_then(|mut d| d.take()) {
-            Some(art) => art,
-            None => decode(index)?,
+        let view = if small && index >= crate::PRIVATE_ART {
+            let ready = DECODED[index].lock().ok().and_then(|mut d| d.take());
+            let (w, h, blocks) = match ready {
+                Some(ready) => ready,
+                None => pack(&decode(index)?),
+            };
+            let view = self.painting((w, h), DXGI_FORMAT_BC1_UNORM, &blocks, w * 2)?;
+            if self.hand_over {
+                if let Ok(mut place) = DECODED[index].lock() {
+                    *place = Some((w, h, blocks));
+                }
+            }
+            view
+        } else {
+            let (w, h, rgba) = decode(index)?;
+            self.painting((w, h), DXGI_FORMAT_R8G8B8A8_UNORM, rgba.as_flattened(), w * 4)?
         };
+        if small {
+            let _ = self.small[index].set(view.clone());
+        } else {
+            let mut kept = self.artwork.borrow_mut();
+            kept.truncate(KEPT - 1);
+            kept.insert(0, (index, view.clone()));
+        }
+        Ok(view)
+    }
+
+    fn painting(&self, size: (u32, u32), format: DXGI_FORMAT, bytes: &[u8], row: u32) -> Result<ID3D11ShaderResourceView> {
         let desc = D3D11_TEXTURE2D_DESC {
-            Width: width, Height: height, MipLevels: 1, ArraySize: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            Width: size.0, Height: size.1, MipLevels: 1, ArraySize: 1,
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             ..Default::default()
         };
-        let data = D3D11_SUBRESOURCE_DATA {
-            pSysMem: rgba.as_ptr().cast(), SysMemPitch: width * 4, SysMemSlicePitch: 0,
-        };
+        let data = D3D11_SUBRESOURCE_DATA { pSysMem: bytes.as_ptr().cast(), SysMemPitch: row, SysMemSlicePitch: 0 };
         let (mut texture, mut view) = (None, None);
         unsafe {
             self.device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
             self.device.CreateShaderResourceView(&texture.unwrap(), None, Some(&mut view))?;
         }
-        if self.hand_over {
-            if let Ok(mut place) = DECODED[index].lock() {
-                *place = Some((width, height, rgba));
-            }
-        }
-        let view = view.unwrap();
-        let _ = slot.set(view.clone());
-        Ok(view)
+        Ok(view.unwrap())
     }
 
     pub fn draw_scene(&self, target: &ID3D11RenderTargetView, size: (u32, u32), scene: usize, time: f32) -> Result<()> {
@@ -487,7 +547,7 @@ impl Gpu {
         });
         let (w, h) = (size.0 as f32, size.1 as f32);
         let index = crate::ART_SCENES.iter().position(|&id| id == scene);
-        let art = index.map(|i| self.artwork_view(i)).transpose()?;
+        let art = index.map(|i| self.artwork_view(i, size.0 <= SMALL || self.hand_over)).transpose()?;
         let frame = Frame { res: [w, h], time, pad: index.unwrap_or(self.s_shape as usize) as f32 };
         let c = &self.context;
         unsafe {
@@ -1356,6 +1416,32 @@ impl Gpu {
     }
 }
 
+/// The cards in the app draw from small copies of the paintings. They must show the same as the desktop: nothing that moves may
+/// be missing or lie elsewhere.
+#[test]
+fn cards_show_what_the_desktop_shows() -> Result<()> {
+    let mut gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0))?;
+    let size = (SMALL + 140, (SMALL + 140) * 9 / 16);
+    let (target, _) = gpu.canvas(size)?;
+    for &scene in &crate::ART_SCENES[crate::PRIVATE_ART..] {
+        let mut shots = Vec::new();
+        for small in [false, true] {
+            gpu.hand_over = small;
+            gpu.draw_scene(&target, size, scene, 12.0)?;
+            shots.push(gpu.pixels(&target, size)?);
+        }
+        // In squares of 20 points, so that only what is really different counts
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let worst = (0..h / 20).flat_map(|y| (0..w / 20).map(move |x| (x, y))).map(|(bx, by)| {
+            let sum = |s: &[u8]| (0..400).map(|i| { let at = ((by * 20 + i / 20) * w + bx * 20 + i % 20) * 3; s[at] as i32 + s[at + 1] as i32 + s[at + 2] as i32 }).sum::<i32>();
+            (sum(&shots[0]) - sum(&shots[1])).abs() / 1200
+        }).max().unwrap();
+        println!("{}: {worst}", SCENES[scene].0);
+        assert!(worst < 24, "{} differs by {worst} on its card", SCENES[scene].0);
+    }
+    Ok(())
+}
+
 /// What the widgets add to each picture on the desktop, in time and memory.
 #[test]
 #[ignore = "Manual check of what the widgets cost"]
@@ -1606,4 +1692,196 @@ fn keeps_up_on_the_desktop() -> Result<()> {
         println!("{name}: {}% {fps} fps {:?}, a picture every {:.0} ms at the end, one takes {:?}", r.pace.quality, r.surfaces[r.main].size, end.iter().sum::<f32>() / end.len() as f32, r.timer.picture());
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn decode_file(file: &[u8]) -> Result<Art> {
+    if file.starts_with(&[0xFF, 0xD8]) {
+        let mut reader = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(file));
+        let rgb = reader.decode().map_err(|_| E_INVALIDARG)?;
+        let (w, h) = reader.dimensions().ok_or(E_INVALIDARG)?;
+        return Ok((w as u32, h as u32, rgb.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect()));
+    }
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(file));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|_| E_INVALIDARG)?;
+    let mut px = vec![0; reader.output_buffer_size().ok_or(E_INVALIDARG)?];
+    let info = reader.next_frame(&mut px).map_err(|_| E_INVALIDARG)?;
+    let n = info.color_type.samples();
+    Ok((info.width, info.height, px[..info.buffer_size()].chunks_exact(n).map(|p| [p[0], p[1 % n], p[2 % n], 255]).collect()))
+}
+
+/// Shows a wallpaper from its files, without building the app: SAGE_LOOK is its number, or two numbers with a line between.
+/// The pictures for the vote: each wallpaper large, four moments of it below, and at the end where it moved.
+#[test]
+#[ignore = "a tool for the vote"]
+fn ballots() {
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0)).unwrap();
+    std::fs::create_dir_all("target/ballots").unwrap();
+    for scene in 0..SCENES.len() {
+        let shot = |size: (u32, u32), time: f32| {
+            let (target, _) = gpu.canvas(size).unwrap();
+            gpu.draw_scene(&target, size, scene, time).unwrap();
+            gpu.pixels(&target, size).unwrap()
+        };
+        let (large, small) = ((1280u32, 720u32), (256u32, 144u32));
+        let mut sheet = shot(large, 12.0);
+        let mut row: Vec<Vec<u8>> = [3.0f32, 5.0, 9.0, 47.0].iter().map(|&t| shot(small, t)).collect();
+        let next = shot(small, 3.7);
+        row.push(row[0].iter().zip(&next).map(|(a, b)| (a.abs_diff(*b) as u32 * 5).min(255) as u8).collect());
+        let line = small.0 as usize * 3;
+        for y in 0..small.1 as usize {
+            for part in &row {
+                sheet.extend_from_slice(&part[y * line..(y + 1) * line]);
+            }
+        }
+        let mut e = png::Encoder::new(std::fs::File::create(format!("target/ballots/{}.png", SCENES[scene].0)).unwrap(), large.0, large.1 + small.1);
+        e.set_color(png::ColorType::Rgb);
+        e.write_header().unwrap().write_image_data(&sheet).unwrap();
+    }
+}
+
+/// Films wallpapers without anything in front, for an ad: SAGE_RECORD="Night Train,12,3;Koi Dream,4,3" (name, first second, how long).
+/// SAGE_SIZE_OF=1080x1920, SAGE_RATE=30, written to target/record.
+#[test]
+#[ignore = "a tool for making videos"]
+fn record() {
+    use std::io::Write;
+    let var = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
+    let (size, rate) = (var("SAGE_SIZE_OF", "1080x1920"), var("SAGE_RATE", "30"));
+    let (w, h) = size.split_once('x').unwrap();
+    let (wide, fps) = ((w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap()), rate.parse::<f32>().unwrap());
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0)).unwrap();
+    let (target, _) = gpu.canvas(wide).unwrap();
+    std::fs::create_dir_all("target/record").unwrap();
+    for part in var("SAGE_RECORD", "").split(';') {
+        let [name, from, long] = part.split(',').collect::<Vec<_>>()[..] else { panic!("name,from,long: {part}") };
+        let scene = SCENES.iter().position(|s| s.0 == name).expect(name);
+        let (from, long) = (from.parse::<f32>().unwrap(), long.parse::<f32>().unwrap());
+        let mut video = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-framerate", &rate, "-video_size", &size, "-i", "-"])
+            .args(["-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-g", "15", "-pix_fmt", "yuv420p"])
+            .arg(format!("target/record/{}-{w}.mp4", name.replace(' ', "-")))
+            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        for n in 0..(long * fps).round() as u32 {
+            gpu.draw_scene(&target, wide, scene, from + n as f32 / fps).unwrap();
+            video.stdin.as_mut().unwrap().write_all(&gpu.pixels(&target, wide).unwrap()).unwrap();
+        }
+        drop(video.stdin.take());
+        assert!(video.wait().unwrap().success());
+    }
+}
+
+/// Writes `team/sheets/NNN.jpg`-like pictures as PNG: six moments, and one moment large. Also says how long it takes.
+#[test]
+#[ignore = "a tool for whoever makes wallpapers"]
+fn look() {
+    use windows::Win32::Graphics::Direct3D::Fxc::*;
+    let which = std::env::var("SAGE_LOOK").expect("SAGE_LOOK=101");
+    let (from, to) = which.split_once('-').unwrap_or((&which, &which));
+    let gpu = Gpu::new(D3D11_CREATE_DEVICE_FLAG(0)).unwrap();
+    println!("graphics card: {}", CARD.lock().unwrap());
+    let kit = std::fs::read_to_string("src/more/kit.hlsl").unwrap();
+    std::fs::create_dir_all("team/sheets").unwrap();
+    for n in from.parse::<u32>().unwrap()..=to.parse().unwrap() {
+        let Ok(text) = std::fs::read_to_string(format!("src/more/{n}.hlsl")) else { continue };
+        let source = kit.replace("//SCENE_HERE", &format!("#line 1 \"{n}.hlsl\"\n{text}\n#line 1000 \"kit.hlsl\"\n"));
+        let (mut code, mut errors) = (None, None);
+        let bytes = |b: &windows::Win32::Graphics::Direct3D::ID3DBlob| unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec() };
+        let made = unsafe { D3DCompile(source.as_ptr().cast(), source.len(), None, None, None, windows::core::s!("SAGE_MAIN"), windows::core::s!("ps_4_0"), D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut code, Some(&mut errors)) };
+        if made.is_err() {
+            println!("{n}: DOES NOT COMPILE\n{}", errors.map_or(String::new(), |e| String::from_utf8_lossy(&bytes(&e)).into_owned()));
+            continue;
+        }
+        let code = bytes(&code.unwrap());
+        let painting = ["src/more", "team/art"].iter().flat_map(|d| ["jpg", "png"].map(|e| format!("{d}/{n}.{e}"))).find_map(|p| std::fs::read(p).ok());
+        let art = painting.map(|file| {
+            let (w, h, rgba) = decode_file(&file).unwrap();
+            gpu.painting((w, h), DXGI_FORMAT_R8G8B8A8_UNORM, rgba.as_flattened(), w * 4).unwrap()
+        });
+        let mut shader: Option<ID3D11PixelShader> = None;
+        unsafe { gpu.device.CreatePixelShader(&code, None, Some(&mut shader)).unwrap() };
+        let draw = |target: &ID3D11RenderTargetView, size: (u32, u32), time: f32| unsafe {
+            let frame = Frame { res: [size.0 as f32, size.1 as f32], time, pad: 0.0 };
+            let c = &gpu.context;
+            c.UpdateSubresource(&gpu.constants, 0, None, (&frame as *const Frame).cast(), 0, 0);
+            c.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+            c.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: size.0 as f32, Height: size.1 as f32, MaxDepth: 1.0, ..Default::default() }]));
+            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c.VSSetShader(&gpu.vertex, None);
+            c.PSSetShaderResources(1, Some(&[art.clone()]));
+            c.PSSetShader(shader.as_ref(), None);
+            c.PSSetConstantBuffers(0, Some(&[Some(gpu.constants.clone())]));
+            c.OMSetBlendState(None, None, u32::MAX);
+            c.Draw(3, 0);
+        };
+        let write = |name: String, size: (u32, u32), rgb: &[u8]| {
+            let mut e = png::Encoder::new(std::fs::File::create(&name).unwrap(), size.0, size.1);
+            e.set_color(png::ColorType::Rgb);
+            e.write_header().unwrap().write_image_data(rgb).unwrap();
+        };
+        // Six moments side by side, and how much changes from each to the next
+        let (size, times) = ((640u32, 360u32), [3.0f32, 3.7, 5.0, 9.0, 47.0, 4000.0]);
+        let (target, _) = gpu.canvas(size).unwrap();
+        let shots: Vec<Vec<u8>> = times.iter().map(|&t| { draw(&target, size, t); gpu.pixels(&target, size).unwrap() }).collect();
+        let mut sheet = vec![0u8; (size.0 * 3 * size.1 * 2 * 3) as usize];
+        for (i, shot) in shots.iter().enumerate() {
+            for y in 0..size.1 as usize {
+                let row = size.0 as usize * 3;
+                let to = ((i / 3) * size.1 as usize + y) * row * 3 + (i % 3) * row;
+                sheet[to..to + row].copy_from_slice(&shot[y * row..(y + 1) * row]);
+            }
+        }
+        write(format!("team/sheets/{n}-moments.png"), (size.0 * 3, size.1 * 2), &sheet);
+        // Where it moved, bright
+        let moved: Vec<u8> = shots[0].iter().zip(&shots[1]).map(|(a, b)| (a.abs_diff(*b) as u32 * 5).min(255) as u8).collect();
+        write(format!("team/sheets/{n}-moves.png"), size, &moved);
+        let share = moved.chunks(3).filter(|p| p.iter().any(|&v| v > 30)).count() as f32 / (size.0 * size.1) as f32;
+        let large = (1920, 1080);
+        let (target, _) = gpu.canvas(large).unwrap();
+        draw(&target, large, 12.0);
+        write(format!("team/sheets/{n}-large.png"), large, &gpu.pixels(&target, large).unwrap());
+        // Eight moments of one movement: SAGE_STRIP="first second,seconds between"; and a video, SAGE_VIDEO="first second,how long"
+        let pair = |name: &str| std::env::var(name).ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap())));
+        let (first, step) = pair("SAGE_STRIP").unwrap_or((6.0, 0.6));
+        let (size, wide) = ((960u32, 540u32), 960 * 3usize);
+        let (target, _) = gpu.canvas(size).unwrap();
+        let mut strip = vec![0u8; wide * 2 * 540 * 4];
+        for i in 0..8usize {
+            draw(&target, size, first + i as f32 * step);
+            for (y, row) in gpu.pixels(&target, size).unwrap().chunks(wide).enumerate() {
+                let to = ((i / 2) * 540 + y) * wide * 2 + (i % 2) * wide;
+                strip[to..to + wide].copy_from_slice(row);
+            }
+        }
+        write(format!("team/sheets/{n}-strip.png"), (1920, 2160), &strip);
+        if let Some((first, long)) = pair("SAGE_VIDEO") {
+            let (target, _) = gpu.canvas((1280, 720)).unwrap();
+            let mut video = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-framerate", "30", "-video_size", "1280x720", "-i", "-"])
+                .args(["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", &format!("team/sheets/{n}.mp4")])
+                .stdin(std::process::Stdio::piped()).spawn().unwrap();
+            for i in 0..(long * 30.0) as u32 {
+                draw(&target, (1280, 720), first + i as f32 / 30.0);
+                std::io::Write::write_all(video.stdin.as_mut().unwrap(), &gpu.pixels(&target, (1280, 720)).unwrap()).unwrap();
+            }
+            drop(video.stdin.take());
+            video.wait().unwrap();
+        }
+        // As the app's own list has it: at 1440 x 810, in hundredths of a millisecond
+        let size = (1440, 810);
+        let (target, _) = gpu.canvas(size).unwrap();
+        let (small, _) = gpu.canvas((8, 8)).unwrap();
+        let time = |rounds: u32| {
+            draw(&target, size, 1.0);
+            gpu.pixels(&small, (8, 8)).unwrap();
+            let from = std::time::Instant::now();
+            (0..rounds).for_each(|i| draw(&target, size, i as f32 * 0.4));
+            gpu.pixels(&small, (8, 8)).unwrap(); // waits until all are done
+            from.elapsed().as_secs_f32() / rounds as f32
+        };
+        time(20);
+        let best = (0..4).map(|_| time(60)).fold(f32::MAX, f32::min);
+        println!("{n}: effort {:.0} (hundredths of a millisecond), {:.0}% of it moves in 0.7 s", best * 100_000.0, share * 100.0);
+    }
 }

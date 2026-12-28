@@ -1,6 +1,7 @@
-0.2.1 | 0.2.2
-👆 | Clicks | ⚠️ A quick click could get lost | ✅ Quick clicks count while the bar moves
-📄 | Changing pages | ⚠️ Faded in slowly | ✅ The next page is there sooner
-📜 | Scrolling | ⚠️ Took a while to settle | ✅ Settles sooner
-🪟 | The SAGE window | ⚠️ Could feel slow on weak PCs | ✅ Lighter to draw
-🖥️ | Your wallpaper | ⚠️ Could slow the SAGE window | ✅ Steps back while you use SAGE
+0.2.2 | 0.3.0
+🖼️ | Wallpapers | ⚠️ 45 | ✅ 100, with the best looking first
+🍃 | Movement | ⚠️ Many pictures only swayed | ✅ Leaves, animals and people move in over 35 of them
+🐈 | Little stories | ❌ Not there | ✅ An owl wakes up, a kitten plays, swans swim by
+🧊 | Wallpaper stuck | ⚠️ Could stand still for hours | ✅ Fixed
+🔄 | Reset button | ❌ Not there | ✅ In Settings, your notes stay
+📦 | Download | ✅ 5 MB | ⚠️ 52 MB, for the new paintings

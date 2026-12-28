@@ -7,12 +7,12 @@
 Small GPU shaders draw every scene live behind the desktop icons, and an app lets you pick them. There is no browser engine
 and no video decoder, which is where other tools spend their memory. The program is written in Rust, the scenes in HLSL.
 
-- **60 to 75 MB of memory** while a wallpaper runs, widgets included. The download is 5 MB. Measured as the working
-  set of version 0.2.0 at 1920 x 1080 on Windows 11; yours can differ a little with the screen and the graphics driver.
+- **About 55 to 115 MB of memory** while a wallpaper runs, widgets included: richer scenes need more. The download is
+  52 MB. Read from the PC usage widget at 1920 x 1080 on Windows 11; yours can differ with the screen and the graphics driver.
 - **Made for slower PCs too**: if the graphics card cannot keep up, SAGE lowers sharpness and smoothness by itself, and it
   works without a usable graphics card.
 - **Stops drawing** while windows cover the desktop, the PC is locked or the display is off.
-- **Forty-five wallpapers, fourteen widgets each**, drawn to match: clock, calendar, notes, tasks, focus timer and more.
+- **A hundred wallpapers, fourteen widgets each**, drawn to match: clock, calendar, notes, tasks, focus timer and more.
 - **Free and open**, with no account, adverts or tracking. See [PRIVACY.md](PRIVACY.md).
 
 ![The gallery](docs/gallery.png)
@@ -28,7 +28,7 @@ To update, install the newer version over the old one; your settings stay. To re
 
 Click a scene and it is on your desktop. Close the gallery and only the light wallpaper process stays.
 
-- Wallpapers: the best looking come first, in an order that ten AI judges voted for. Pick a collection such as Nature or
+- Wallpapers: the best looking come first, in an order that three AI judges voted for. Pick a collection such as Nature or
   Space, and click the heart on the ones you love. Each card says how much power its wallpaper uses.
 - Day & night puts on a wallpaper that fits the hour: bright by day, warm in the evening, dark and calm at night.
 - Widgets tab: fourteen widgets for every wallpaper, drawn to belong in that scene: clock, PC usage, battery, date,
@@ -44,6 +44,7 @@ Click a scene and it is on your desktop. Close the gallery and only the light wa
 - Tray icon: click to open the gallery, right-click for a quick menu.
 - Keyboard in the gallery: Tab or arrow keys to move, Enter to choose, Esc to close.
 - Drawing stops while windows cover the desktop, the PC is locked, or the display is off.
+- If the wallpaper ever stands still, Settings has a "Reset" button. Your widgets and notes stay.
 - It never changes your normal wallpaper. Turn it off, and that is what you see again.
 - Settings are saved in `sage.ini` beside the program; drawing errors go to `sage.log`, and what it knows about updates to
   `sage.update` and `sage.news`. Notes, tasks and the timer are in `sage.desk`, on this PC only.
@@ -79,6 +80,7 @@ write what is new in `news.txt`, the table on the Updates tab.
 - `src/gfx.rs`: Direct3D, shared by both
 - `src/widgets.rs`, `src/widgets/`: the widgets, one file for each wallpaper; `show.rs` moves them on the graphics card
 - `src/petal.hlsl`, `src/petal/`: the 26 newer scenes; eight of them move AI-made paintings
+- `src/more/`: the 55 newest scenes and new versions of older ones, each a painting with a shader; `kit.hlsl` is what they share
 - `src/day.rs`: which wallpaper fits the hour
 - `src/clock.rs`: the other clock styles, and the canvas that widgets are painted on
 - `src/desk.rs`: notes, tasks, the timer and the rest that widgets show; `src/widgets/more.rs` draws them, `skin.rs` has the looks
@@ -93,7 +95,10 @@ A few private scenes are not part of this code; `build.rs` leaves them out when 
 
 ## Add a scene
 
-Write a pixel shader in `src/scenes.hlsl`, then list its name in `build.rs` and in `SCENES` in `src/main.rs`.
+The easy way: put a painting `NNN.jpg` and a shader `NNN.hlsl` with a free number below 300 in `src/more/`. The first lines of the
+shader say its name, collections, colours and clock; any file there shows how. The app finds it by itself.
+
+Without a painting: write a pixel shader in `src/scenes.hlsl`, then list its name in `build.rs` and in `SCENES` in `src/main.rs`.
 In `src/clock.rs`, give it clock colours and a place in `LOOKS`. Its widgets are a file in `src/widgets/`, listed in `FACES`
 in `src/widgets.rs`; `night_train.rs` is a good one to start from.
 It appears in the gallery and the tray menu by itself.

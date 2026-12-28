@@ -1,7 +1,7 @@
 [package]
 name = "sage"
 description = "SAGE - Sagnik Advanced Graphics Engine"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 
 [features]
@@ -31,6 +31,11 @@ winresource = "0.1"
 [build-dependencies.windows]
 version = "0.58"
 features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc"]
+
+# Only for the tool that shows a wallpaper from its files; the program itself has no HLSL compiler
+[dev-dependencies.windows]
+version = "0.58"
+features = ["Win32_Graphics_Direct3D_Fxc"]
 
 [profile.release]
 opt-level = "s"
