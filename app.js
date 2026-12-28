@@ -207,6 +207,10 @@ function __wbg_get_imports() {
             const ret = arg0.offsetWidth;
             return ret;
         },
+        __wbg_parentElement_b1655923a4bc78d9: function(arg0) {
+            const ret = arg0.parentElement;
+            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
         __wbg_pause_f64423949af9affc: function() { return handleError(function (arg0) {
             arg0.pause();
         }, arguments); },
@@ -251,6 +255,9 @@ function __wbg_get_imports() {
             const ret = Promise.resolve(arg0);
             return ret;
         },
+        __wbg_scrollIntoView_14ead4e40ec268dc: function(arg0) {
+            arg0.scrollIntoView();
+        },
         __wbg_setAttribute_5fe717852975bc3c: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             arg0.setAttribute(getStringFromWasm0(arg1, arg2), getStringFromWasm0(arg3, arg4));
         }, arguments); },
@@ -265,6 +272,9 @@ function __wbg_get_imports() {
             const ret = Reflect.set(arg0, arg1, arg2);
             return ret;
         }, arguments); },
+        __wbg_set_currentTime_7411542e171a8533: function(arg0, arg1) {
+            arg0.currentTime = arg1;
+        },
         __wbg_set_hidden_26a8efad94b8802b: function(arg0, arg1) {
             arg0.hidden = arg1 !== 0;
         },
@@ -277,6 +287,9 @@ function __wbg_get_imports() {
         __wbg_set_onload_f2c7695e4561e31e: function(arg0, arg1) {
             arg0.onload = arg1;
         },
+        __wbg_set_poster_9d85af260e54383c: function(arg0, arg1, arg2) {
+            arg0.poster = getStringFromWasm0(arg1, arg2);
+        },
         __wbg_set_src_050a7f256da61ba6: function(arg0, arg1, arg2) {
             arg0.src = getStringFromWasm0(arg1, arg2);
         },
@@ -285,6 +298,9 @@ function __wbg_get_imports() {
         },
         __wbg_set_textContent_b11854f3557883d6: function(arg0, arg1, arg2) {
             arg0.textContent = arg1 === 0 ? undefined : getStringFromWasm0(arg1, arg2);
+        },
+        __wbg_set_volume_a6d5593811fe662b: function(arg0, arg1) {
+            arg0.volume = arg1;
         },
         __wbg_static_accessor_GLOBAL_5b59c807dad946c8: function() {
             const ret = typeof global === 'undefined' ? undefined : global;
