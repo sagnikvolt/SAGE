@@ -153,6 +153,10 @@ function __wbg_get_imports() {
         __wbg_compileShader_976dc442a67a9c4c: function(arg0, arg1) {
             arg0.compileShader(arg1);
         },
+        __wbg_complete_b07ce9f9b9c13e1a: function(arg0) {
+            const ret = arg0.complete;
+            return ret;
+        },
         __wbg_contains_0ab7d39e53606aed: function(arg0, arg1, arg2) {
             const ret = arg0.contains(getStringFromWasm0(arg1, arg2));
             return ret;
@@ -161,6 +165,10 @@ function __wbg_get_imports() {
             const ret = arg0.createBuffer();
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
         },
+        __wbg_createElement_8706dc39bcfdd837: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = arg0.createElement(getStringFromWasm0(arg1, arg2));
+            return ret;
+        }, arguments); },
         __wbg_createImageBitmap_8b6efd124579a7cf: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
             const ret = arg0.createImageBitmap(arg1, arg2, arg3, arg4, arg5);
             return ret;
@@ -214,11 +222,20 @@ function __wbg_get_imports() {
         __wbg_drawElements_db88583091508cc0: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.drawElements(arg1 >>> 0, arg2, arg3 >>> 0, arg4);
         },
+        __wbg_drawImage_258a0896e386f105: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
+            arg0.drawImage(arg1, arg2, arg3, arg4, arg5);
+        }, arguments); },
+        __wbg_drawImage_827d93e429bca518: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
+            arg0.drawImage(arg1, arg2, arg3, arg4, arg5);
+        }, arguments); },
         __wbg_drawImage_83aa56d44521f19a: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
             arg0.drawImage(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
         }, arguments); },
         __wbg_drawImage_ae2c4f61919d4888: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
             arg0.drawImage(arg1, arg2, arg3, arg4, arg5);
+        }, arguments); },
+        __wbg_drawImage_f8137dd6ea4d77f8: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+            arg0.drawImage(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
         }, arguments); },
         __wbg_enableVertexAttribArray_1f336bac1ea51271: function(arg0, arg1) {
             arg0.enableVertexAttribArray(arg1 >>> 0);
@@ -466,6 +483,10 @@ function __wbg_get_imports() {
             const ret = arg0.muted;
             return ret;
         },
+        __wbg_naturalWidth_09d1cd8b52dcae97: function(arg0) {
+            const ret = arg0.naturalWidth;
+            return ret;
+        },
         __wbg_navigator_23cd02b802c98eee: function(arg0) {
             const ret = arg0.navigator;
             return ret;
@@ -577,6 +598,10 @@ function __wbg_get_imports() {
         },
         __wbg_queueMicrotask_ecc9d783687d74a2: function(arg0) {
             const ret = arg0.queueMicrotask;
+            return ret;
+        },
+        __wbg_readyState_2c4e62b0e85f76ed: function(arg0) {
+            const ret = arg0.readyState;
             return ret;
         },
         __wbg_ready_adaa149faf394c9a: function() { return handleError(function (arg0) {
