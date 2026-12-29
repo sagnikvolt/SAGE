@@ -521,6 +521,10 @@ function __wbg_get_imports() {
             const ret = arg0.ok;
             return ret;
         },
+        __wbg_parentElement_b1655923a4bc78d9: function(arg0) {
+            const ret = arg0.parentElement;
+            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
         __wbg_pause_f64423949af9affc: function() { return handleError(function (arg0) {
             arg0.pause();
         }, arguments); },

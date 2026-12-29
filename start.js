@@ -1,2 +1,2 @@
-import start from "./app.js?v=d565d80dc05edc6b";
-start({ module_or_path: "app_bg.wasm?v=d565d80dc05edc6b" });
+import start from "./app.js?v=959756aa3baf63d2";
+start({ module_or_path: "app_bg.wasm?v=959756aa3baf63d2" });
